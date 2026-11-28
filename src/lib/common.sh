@@ -206,6 +206,9 @@ valid_domain() {
   [[ "$1" =~ ^(\*\.)?([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z0-9-]{2,63}$ ]]
 }
 
+# valid_alias_domain NAME: a domain for the DNS alias mode (no wildcard).
+valid_alias_domain() { [[ "$1" != \** ]] && valid_domain "$1"; }
+
 valid_cert_id() {
   # acme.sh directory name: <domain> or <domain>_ecc
   [[ "$1" =~ ^(\*\.)?[A-Za-z0-9.-]+(_ecc)?$ ]] && [[ "$1" != *..* ]]

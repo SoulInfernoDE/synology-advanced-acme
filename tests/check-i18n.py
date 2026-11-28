@@ -14,12 +14,13 @@ used = set(re.findall(r'\bt\("([a-z0-9_.]+)"', js))
 used |= set(re.findall(r'"((?:hint|link)\.[a-z0-9_]+)"', js))
 used |= set(re.findall(r'richText\("([a-z0-9_.]+)"', js))
 used |= set(re.findall(r'"(help\.link_[a-z0-9_]+)"', js))
-used = {k for k in used if not k.endswith(".")}
+used = {k for k in used if not k.endswith((".", "_"))}
 
 # Keys built at runtime from fixed lists.
 providers = ["ionos", "letsencrypt", "zerossl", "custom"]
 used |= {f"provider.{p}.{f}" for p in providers for f in ("name", "desc")}
 used |= {f"tab.{x}" for x in ("certs", "new", "settings", "expert", "help")}
+used |= {f"wiz.alias.status_{x}" for x in ("ok", "missing", "wrong", "unknown")}
 used |= {f"wiz.step.{x}" for x in ("connect", "provider", "account", "dns", "domains", "dsm", "summary")}
 used |= {f"job.step.{x}" for x in ("register", "issue", "deploy", "renew", "acme_update")}
 used |= {f"jobtype.{x}" for x in ("register", "issue", "renew", "deploy", "expert", "cron", "acme_update")}

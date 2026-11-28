@@ -96,14 +96,16 @@ single_line() { [[ "$1" != *$'\n'* && "$1" != *$'\r'* ]]; }
 # --- Actions ------------------------------------------------------------------
 
 act_issue() {
-  local server plugin keylength provider desc force domains=() d k
+  local server plugin keylength provider desc force alias domains=() d k
   server="$(p server)"
   plugin="$(p plugin)"
   keylength="$(p keylength)"
   provider="$(p provider)"
   desc="$(p dsm_desc)"
   force="$(p force)"
+  alias="$(p challenge_alias)"
   valid_https_url "$server" || fail invalid_server
+  [ -z "$alias" ] || valid_alias_domain "$alias" || fail invalid_alias
   valid_plugin "$plugin" || fail invalid_plugin
   valid_keylength "$keylength" || fail invalid_keylength
   [[ "$provider" =~ ^[a-z0-9_]{0,32}$ ]] || fail invalid_provider
@@ -132,10 +134,26 @@ act_issue() {
     esac
   done
   [ -n "$(p otp)" ] && export AACME_DSM_OTP="$(p otp)"
+  # DNS alias mode: answer the challenges in the alias zone.
+  [ -n "$alias" ] && export AACME_CHALLENGE_ALIAS="$alias"
   local id
   id="$(job_spawn issue "${domains[0]}" -- "$server" "$plugin" "$keylength" "$(b64enc "$desc")" \
     "$([ "$force" = 1 ] && echo 1 || echo 0)" "$provider" "${domains[@]}")"
   respond "{\"ok\":true,\"job\":$(json_str "$id")}"
+}
+
+act_dns_alias_check() {
+  local alias domains=() d
+  alias="$(p alias)"
+  valid_alias_domain "$alias" || fail invalid_alias
+  while IFS= read -r d; do
+    d="${d//[[:space:]]/}"
+    [ -n "$d" ] || continue
+    valid_domain "$d" || fail invalid_domain
+    domains+=("$d")
+  done <<<"$(p domains)"
+  [ "${#domains[@]}" -gt 0 ] && [ "${#domains[@]}" -le 50 ] || fail invalid_domain
+  respond "$(cmd_dns_alias_check "$alias" "${domains[@]}")"
 }
 
 act_register() {
@@ -213,6 +231,7 @@ case "$(p action)" in
     IFS=',' read -r -a keys <<<"$(p keys)"
     respond "$(cmd_dns_saved "${keys[@]}")"
     ;;
+  dns_alias_check) act_dns_alias_check ;;
   register) act_register ;;
   issue) act_issue ;;
   renew) act_cert_job renew ;;

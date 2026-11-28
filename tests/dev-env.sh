@@ -44,6 +44,7 @@ export AACME_TARGET="$T" AACME_VAR="$W/var"
 export AACME_AUTH_CGI="$ROOT/tests/fake_authenticate.cgi" AACME_LOGIN_CGI=/bin/true
 export AACME_GROUP_FILE="$W/group" AACME_SYNOINFO="$W/synoinfo.conf"
 export AACME_IONOS_API="http://127.0.0.1:${MOCK_PORT}/dns"
+export AACME_DOH_URL="http://127.0.0.1:${MOCK_PORT}/doh"
 export AACME_DSM_LAN_HOST=127.0.0.2
 export CA_BUNDLE="$PEBBLE_SRC/test/certs/pebble.minica.pem" Le_DNSSleep=1
 export AACME_TASK_RUN="$W/run" AACME_SYNOWEBAPI="$ROOT/tests/fake_synowebapi.py" AACME_TASK_PKGDIR="$T"

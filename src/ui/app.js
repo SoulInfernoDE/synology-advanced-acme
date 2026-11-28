@@ -554,7 +554,8 @@
         el("dt", null, t("cert.valid_until")), el("dd", null, cert.not_after ? fmtDay(cert.not_after) : cert.not_after_str || "–"),
         el("dt", null, t("cert.next_renew")), el("dd", null, fmtDay(cert.next_renew)),
         el("dt", null, t("cert.dsm_target")), el("dd", null, dsmName, " ", deploy),
-        el("dt", null, t("cert.validation")), el("dd", null, cert.plugin || "–"),
+        el("dt", null, t("cert.validation")),
+        el("dd", null, (cert.plugin || "–") + (cert.challenge_alias ? " · " + t("cert.alias", { alias: cert.challenge_alias }) : "")),
         el("dt", null, t("cert.keytype")), el("dd", null, keyTypeLabel(cert.keylength))),
       renewDueNotice(cert),
       actions,
@@ -686,6 +687,8 @@
         includeApex: false,
         wildcard: false,
         extra: "",
+        challengeAlias: "",
+        aliasChecked: "",
         keylength: provider ? PROVIDERS[provider].keylength : "2048",
         dsmDesc: "",
         dsmList: null,
@@ -857,6 +860,35 @@
   }
 
   // Step 3: DNS validation
+  // DNS alias mode: the challenges are answered in a zone at the selected DNS
+  // provider; every domain points there with a CNAME created by hand.
+  function aliasSection() {
+    const d = wizard.data;
+    const aliasIn = input({ value: d.challengeAlias, placeholder: "alias.example.net" });
+    aliasIn.addEventListener("input", () => { d.challengeAlias = aliasIn.value.trim().toLowerCase().replace(/\.$/, ""); });
+    return el("details", { class: "advanced", open: !!d.challengeAlias },
+      el("summary", null, t("wiz.alias.title")),
+      el("p", { class: "muted" }, t("wiz.alias.intro")),
+      el("div", { class: "form" }, field(t("wiz.alias.domain"), aliasIn, t("wiz.alias.help"))));
+  }
+
+  // aliasValid: the alias domain is usable (empty means no alias mode).
+  function aliasValid() {
+    const d = wizard.data;
+    const a = d.challengeAlias;
+    if (!a) return true;
+    if (!/^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}$/.test(a)) {
+      toast(t("wiz.alias.invalid"), "error");
+      return false;
+    }
+    // IONOS can only create the TXT record in one of the account's zones.
+    if (d.dnsPlugin === "dns_ionos" && d.ionosZones && !d.ionosZones.some((z) => a === z || a.endsWith("." + z))) {
+      toast(t("wiz.alias.not_in_zones", { alias: a }), "error");
+      return false;
+    }
+    return true;
+  }
+
   async function wizDns(body) {
     const d = wizard.data;
     add(body, el("h2", null, t("wiz.dns.title")), el("p", { class: "muted" }, t("wiz.dns.intro")));
@@ -953,6 +985,7 @@
     if (d.ionosZones) showZones(d.ionosZones);
     else if (useSaved) check();
 
+    add(area, aliasSection());
     add(area, el("div", { class: "actions wizard-nav" },
       button(t("common.back"), { onclick: () => wizGo(1) }),
       el("div", { class: "actions" },
@@ -963,6 +996,7 @@
             if (!d.ionosZones || (prefixIn.value.trim() && !d.dnsEnv.IONOS_PREFIX)) {
               if (!(await check())) return;
             }
+            if (!aliasValid()) return;
             wizGo(3);
           }
         }))));
@@ -992,11 +1026,13 @@
       plugin.optionsAlt.length ? group(t("wiz.dns.options_alt"), plugin.optionsAlt) : null);
     if (!keys.length) add(area, notice("info", t("wiz.dns.no_options")));
 
+    add(area, aliasSection());
     add(area, wizNav(1, () => {
       d.dnsEnv = {};
       for (const [k, inp] of Object.entries(inputs)) {
         if (inp.value.trim()) d.dnsEnv[k] = inp.value.trim();
       }
+      if (!aliasValid()) return;
       wizGo(3);
     }));
   }
@@ -1031,9 +1067,11 @@
       const names = wizardDomains();
       fill(preview, el("strong", null, t("wiz.domains.preview")), " ",
         names.length ? names.map((n) => el("span", { class: "pill muted" }, n)) : t("wiz.domains.none"));
+      if (d.challengeAlias) showAliasPlan(names);
     }
 
-    const zones = d.dnsPlugin === "dns_ionos" ? (d.ionosZones || []) : [];
+    // With a DNS alias the domains do not need to be in the IONOS account.
+    const zones = d.dnsPlugin === "dns_ionos" && !d.challengeAlias ? (d.ionosZones || []) : [];
     if (zones.length) {
       if (!d.zone || !zones.includes(d.zone)) d.zone = zones[0];
       const zoneSel = el("select", null, zones.map((z) => el("option", { value: z }, z)));
@@ -1068,16 +1106,64 @@
       field(t("wiz.domains.keytype"), keySel, t("wiz.domains.keytype_help")),
       el("label", { class: "check" }, force, t("wiz.domains.force")));
 
-    add(body, form, preview, adv);
+    const aliasBox = el("div");
+    add(body, form, preview, aliasBox, adv);
     update();
-    add(body, wizNav(2, () => {
+
+    // The CNAME records the DNS alias needs, and their check.
+    function aliasRows(records) {
+      return el("table", { class: "alias-table" }, el("tbody", null, records.map((r) => el("tr", null,
+        el("td", null, el("code", null, r.name)), el("td", null, "→"), el("td", null, el("code", null, r.target)),
+        el("td", null, r.status ? el("span", { class: "pill " + ({ ok: "ok", unknown: "warn" }[r.status] || "bad") },
+          t("wiz.alias.status_" + r.status, { found: r.found })) : null)))));
+    }
+    function aliasRecords(names) {
+      const target = "_acme-challenge." + d.challengeAlias;
+      return Array.from(new Set(names.map((n) => "_acme-challenge." + n.replace(/^\*\./, ""))))
+        .map((name) => ({ name: name, target: target }));
+    }
+    function showAliasGuide(records, extra) {
+      fill(aliasBox, el("section", { class: "panel inset" },
+        el("h3", null, t("wiz.alias.cnames_title")),
+        el("p", { class: "muted" }, t("wiz.alias.cnames_intro")),
+        aliasRows(records), extra || null));
+    }
+    // checkAlias: true when every CNAME is in place (or the user decided to go on).
+    async function checkAlias(names) {
+      const key = d.challengeAlias + "|" + names.join(",");
+      if (d.aliasChecked === key) return true;
+      showAliasGuide(aliasRecords(names), el("div", { class: "loading" }, el("span", { class: "spinner" }), t("wiz.alias.checking")));
+      const r = await api("dns_alias_check", { alias: d.challengeAlias, domains: names.join("\n") });
+      if (!r.ok) {
+        showAliasGuide(aliasRecords(names), notice("error", errText(r.error)));
+        return false;
+      }
+      if (r.all_ok) {
+        d.aliasChecked = key;
+        showAliasGuide(r.records);
+        return true;
+      }
+      showAliasGuide(r.records, notice("warn", t("wiz.alias.not_ready"), " ",
+        button(t("wiz.alias.check"), { small: true, onclick: () => checkAlias(names) }), " ",
+        button(t("wiz.alias.continue_anyway"), { small: true, onclick: () => { d.aliasChecked = key; next(); } })));
+      return false;
+    }
+    // The records still to check, shown while the domains are typed in.
+    function showAliasPlan(names) {
+      showAliasGuide(aliasRecords(names), names.length ? el("div", { class: "actions" },
+        button(t("wiz.alias.check"), { small: true, onclick: () => { d.aliasChecked = ""; checkAlias(wizardDomains()); } })) : null);
+    }
+
+    async function next() {
       const names = wizardDomains();
       const bad = names.filter((n) => !/^(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}$/i.test(n));
       if (!names.length) return toast(t("wiz.domains.none"), "error");
       if (bad.length) return toast(t("wiz.domains.invalid", { names: bad.join(", ") }), "error");
+      if (d.challengeAlias && !(await checkAlias(names))) return;
       if (!d.dsmDesc) d.dsmDesc = names[0].replace(/^\*\./, "wildcard.");
       wizGo(4);
-    }));
+    }
+    add(body, wizNav(2, next));
   }
 
   // DSM account form, used by the wizard and the settings page. By default
@@ -1251,6 +1337,8 @@
         el("dt", null, t("wiz.summary.server")), el("dd", null, d.server),
         el("dt", null, t("wiz.summary.domains")), el("dd", null, names.join(", ")),
         el("dt", null, t("cert.validation")), el("dd", null, d.dnsPlugin),
+        d.challengeAlias ? el("dt", null, t("wiz.summary.alias")) : null,
+        d.challengeAlias ? el("dd", null, d.challengeAlias) : null,
         el("dt", null, t("cert.keytype")), el("dd", null, keyTypeLabel(d.keylength)),
         el("dt", null, t("cert.dsm_target")), el("dd", null, d.dsmDesc || t("cert.dsm_default_name"))),
       notice("info", t("wiz.summary.note")));
@@ -1269,6 +1357,7 @@
           force: d.force ? "1" : "0",
           domains: names.join("\n")
         };
+        if (d.challengeAlias) params.challenge_alias = d.challengeAlias;
         for (const [k, v] of Object.entries(d.dnsEnv)) params["env_" + k] = v;
         const r = await api("issue", params);
         if (!r.ok) {

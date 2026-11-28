@@ -173,6 +173,7 @@ job_issue() {
   local args=(--issue --server "$server" --dns "$plugin" --keylength "$keylength" --days "-${days}")
   local d
   for d in "$@"; do args+=(-d "$d"); done
+  [ -n "${AACME_CHALLENGE_ALIAS:-}" ] && args+=(--challenge-alias "$AACME_CHALLENGE_ALIAS")
   [ "$force" = 1 ] && args+=(--force)
   case "$keylength" in ec-*) ecc=(--ecc) ;; esac
 
@@ -181,6 +182,7 @@ job_issue() {
   kv_set "$meta" provider "$provider"
   kv_set "$meta" dsm_desc_b64 "$desc_b64"
   kv_set "$meta" created_by gui
+  kv_set "$meta" challenge_alias "${AACME_CHALLENGE_ALIAS:-}"
 
   echo "@@STEP issue"
   acme "${args[@]}"

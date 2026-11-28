@@ -62,6 +62,7 @@ export AACME_TARGET="$T" AACME_VAR="$V"
 export AACME_AUTH_CGI="$ROOT/tests/fake_authenticate.cgi" AACME_LOGIN_CGI=/bin/true
 export AACME_GROUP_FILE="$W/group" AACME_SYNOINFO="$W/synoinfo.conf"
 export AACME_IONOS_API="http://127.0.0.1:${MOCK_PORT}/dns"
+export AACME_DOH_URL="http://127.0.0.1:${MOCK_PORT}/doh"
 export AACME_DSM_LAN_HOST=127.0.0.2
 # DSM task: results in a test folder, synowebapi and the package folder
 # replaced for the test.
@@ -353,6 +354,43 @@ check "CLI passthrough lists both certificates" 'grep -q ecc.example.test <<<"$o
 out="$("$T/bin/advanced-acme" acme --upgrade 2>&1)"
 check "CLI blocks --upgrade" '[ $? != 0 ] && grep -q "managed by the Advanced ACME package" <<<"$out"' "$out"
 cgi action=remove id=ecc.example.test_ecc >/dev/null
+
+echo "== DNS alias (validation through another domain)"
+# The domain stays at a provider without DNS API; a CNAME points its challenge
+# name to the alias zone, where the DNS plugin creates the TXT record.
+r="$(cgi action=dns_alias_check "alias=*.alias-zone.test" domains=aliased.test)"
+check "wildcard as alias domain rejected" '[ "$(jq -r .error <<<"$r")" = invalid_alias ]' "$r"
+r="$(cgi action=dns_alias_check alias=alias-zone.test "domains=*.aliased.test
+aliased.test
+www.aliased.test")"
+check "CNAME check: one record per name (wildcard and domain share it), missing ones reported" '[ "$(jq -r "[.records[].name] | join(\",\")" <<<"$r")" = "_acme-challenge.aliased.test,_acme-challenge.www.aliased.test" ] && [ "$(jq -r "[.records[].status] | unique | join(\",\")" <<<"$r")" = missing ] && [ "$(jq -r .all_ok <<<"$r")" = false ] && [ "$(jq -r ".records[0].target" <<<"$r")" = _acme-challenge.alias-zone.test ]' "$r"
+curl -s "http://127.0.0.1:${MOCK_PORT}/_set?cname=_acme-challenge.aliased.test&target=_acme-challenge.elsewhere.test" >/dev/null
+r="$(cgi action=dns_alias_check alias=alias-zone.test domains=aliased.test)"
+check "CNAME check: a record pointing elsewhere is reported with its target" '[ "$(jq -r ".records[0].status" <<<"$r")" = wrong ] && [ "$(jq -r ".records[0].found" <<<"$r")" = _acme-challenge.elsewhere.test ]' "$r"
+curl -s "http://127.0.0.1:${MOCK_PORT}/_set?cname=_acme-challenge.aliased.test&target=_acme-challenge.alias-zone.test" >/dev/null
+r="$(cgi action=dns_alias_check alias=Alias-Zone.test "domains=*.aliased.test
+aliased.test")"
+check "CNAME check: matching record found (case-insensitive)" '[ "$(jq -r .all_ok <<<"$r")" = true ] && [ "$(jq -r ".records[0].status" <<<"$r")" = ok ]' "$r"
+r="$(AACME_DOH_URL=http://127.0.0.1:1/doh cgi action=dns_alias_check alias=alias-zone.test domains=aliased.test)"
+check "CNAME check: failed lookup reported as unknown, not as missing" '[ "$(jq -r ".records[0].status" <<<"$r")" = unknown ] && [ "$(jq -r .all_ok <<<"$r")" = false ]' "$r"
+r="$(cgi action=issue server="$PEBBLE_DIR" plugin=dns_pebble keylength=2048 provider=custom challenge_alias=-bad- domains=aliased.test)"
+check "issue with an invalid alias domain rejected" '[ "$(jq -r .error <<<"$r")" = invalid_alias ]' "$r"
+# Pebble asks pebble-challtestsrv, which follows the CNAME.
+curl -s -X POST -d '{"host":"_acme-challenge.aliased.test.","target":"_acme-challenge.alias-zone.test."}' http://127.0.0.1:8055/set-cname >/dev/null
+n="$(mock_state | jq ".imports | length")"
+r="$(cgi action=issue server="$PEBBLE_DIR" plugin=dns_pebble keylength=2048 provider=custom challenge_alias=alias-zone.test \
+  "domains=*.aliased.test
+aliased.test" env_PEBBLE_CHALL_URL=http://127.0.0.1:8055)"
+j="$(wait_job "$(jq -r .job <<<"$r")")"
+log="$(jq -r .log <<<"$j")"
+check "certificate (domain + wildcard) issued through the alias zone and installed" '[ "$(jq -r .rc <<<"$j")" = 0 ] && grep -q "for domain: _acme-challenge.alias-zone.test" <<<"$log" && [ "$(mock_state | jq ".imports | length")" -gt "$n" ]' "$log"
+r="$(cgi action=certs)"
+check "overview shows the alias, acme.sh keeps it for renewals" '[ "$(jq -r ".certs[] | select(.id == \"*.aliased.test\") | .challenge_alias" <<<"$r")" = alias-zone.test ] && grep -q "^Le_ChallengeAlias=.alias-zone.test," "$V/acme/*.aliased.test/*.aliased.test.conf"' "$r"
+r="$(cgi action=renew "id=*.aliased.test")"
+j="$(wait_job "$(jq -r .job <<<"$r")")"
+check "renewal uses the alias zone again" '[ "$(jq -r .rc <<<"$j")" = 0 ] && grep -q "for domain: _acme-challenge.alias-zone.test" <<<"$(jq -r .log <<<"$j")"' "$(jq -r .log <<<"$j")"
+cgi action=remove "id=*.aliased.test" >/dev/null
+curl -s -X POST -d '{"host":"_acme-challenge.aliased.test."}' http://127.0.0.1:8055/clear-cname >/dev/null
 
 echo "== DSM task (2-step verification enforced for all administrators)"
 curl -s "http://127.0.0.1:${MOCK_PORT}/_set?otp_enforced=1" >/dev/null

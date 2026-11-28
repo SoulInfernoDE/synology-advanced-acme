@@ -25,6 +25,8 @@ STATE = {"certs": [{"desc": "", "id": "def01", "is_default": True, "renewable": 
          "imports": [], "sessions": {}, "logins": [], "tasks": []}
 # Running triggered tasks by name (subprocess.Popen).
 RUNNING = {}
+# CNAME records answered by the DNS-over-HTTPS stand-in (/doh), name -> target.
+CNAMES = {}
 IONOS_KEY = "pfx123.secret456"
 
 
@@ -72,6 +74,14 @@ class H(BaseHTTPRequestHandler):
             return self.send(dict({k: v for k, v in STATE.items() if k != "sessions"}, users=users))
         if path == "/_syno":
             return self.syno_exec()
+        if path == "/doh":
+            # DNS over HTTPS, JSON API (like cloudflare-dns.com/dns-query).
+            q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(self.path).query))
+            name = q.get("name", "").lower().rstrip(".")
+            target = CNAMES.get(name)
+            if q.get("type") != "CNAME" or not target:
+                return self.send({"Status": 3, "Answer": []})
+            return self.send({"Status": 0, "Answer": [{"name": name + ".", "type": 5, "data": target + "."}]})
         if path == "/_set":
             q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(self.path).query))
             for key in ("otp_enforced", "password_must_change"):
@@ -81,6 +91,11 @@ class H(BaseHTTPRequestHandler):
                 USERS[q["adduser"]] = {"password": "x", "otp": None, "admin": False, "desc": q.get("desc", "")}
             if "deluser" in q:
                 USERS.pop(q["deluser"], None)
+            if "cname" in q:
+                if q.get("target"):
+                    CNAMES[q["cname"].lower()] = q["target"].lower()
+                else:
+                    CNAMES.pop(q["cname"].lower(), None)
             if "addcert" in q:
                 STATE["certs"].append({"desc": q["addcert"], "id": "add%02d" % len(STATE["certs"]), "is_default": False,
                                        "subject": {"common_name": "added"}, "services": []})
