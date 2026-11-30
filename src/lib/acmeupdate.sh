@@ -6,13 +6,21 @@
 # the bundled version. Advanced ACME is only tested with the bundled version,
 # so the GUI marks newer versions as experimental. Removing ${ACME_UPDATED}
 # returns to the bundled version.
+#
+# A release is only installed when lib/acmeverify.py finds that its content is
+# what the author of acme.sh signed. Until then nothing from it is executed.
+# Automatic updates also wait some days after a release was first seen, so a
+# release that turns out to be bad can be withdrawn.
 
 ACME_RELEASES_API="${AACME_ACME_RELEASES_API:-https://api.github.com/repos/acmesh-official/acme.sh/releases/latest}"
 # {tag} is replaced by the release tag. Assigned in two steps: a "}" inside
 # ${VAR:-default} would end the expansion early.
 ACME_TARBALL_URL='https://github.com/acmesh-official/acme.sh/archive/refs/tags/{tag}.tar.gz'
 [ -n "${AACME_ACME_TARBALL_URL:-}" ] && ACME_TARBALL_URL="$AACME_ACME_TARBALL_URL"
+ACME_GIT_API="${AACME_ACME_GIT_API:-https://api.github.com/repos/acmesh-official/acme.sh/git}"
+ACME_SIGNERS="${AACME_ACME_SIGNERS:-${AACME_TARGET}/share/acme.sh.signers}"
 ACME_UPDATE_STATE="${AACME_VAR}/acme_update.conf"
+ACME_AUTO_WAIT_DAYS=7
 
 valid_release_tag() { [[ "$1" =~ ^v?[0-9]+(\.[0-9]+){1,3}$ ]]; }
 
@@ -25,6 +33,10 @@ acme_latest_release() {
   touch "$ACME_UPDATE_STATE"
   kv_set "$ACME_UPDATE_STATE" latest "$tag"
   kv_set "$ACME_UPDATE_STATE" checked "$(date +%s)"
+  if [ "$(kv_get "$ACME_UPDATE_STATE" seen_tag)" != "$tag" ]; then
+    kv_set "$ACME_UPDATE_STATE" seen_tag "$tag"
+    kv_set "$ACME_UPDATE_STATE" seen_time "$(date +%s)"
+  fi
   printf '%s' "$tag"
 }
 
@@ -53,9 +65,36 @@ cmd_acme_check() {
     "$(json_bool "$(version_gt "${tag#v}" "$(acme_sh_version)" && echo 1)")"
 }
 
+# acme_fetch URL FILE: download over HTTPS, at most 20 MB.
+acme_fetch() { curl -fsSL --max-time 300 --max-filesize 20971520 "$1" -o "$2"; }
+
+# acme_download_verified TAG TMP OUT: download the release and unpack it into
+# the new folder OUT, if its content is what the author signed.
+acme_download_verified() {
+  local tag="$1" tmp="$2" out="$3" hash v placeholder="{tag}"
+  v=(python3 -I "${AACME_TARGET}/lib/acmeverify.py" --tag "$tag" --signers "$ACME_SIGNERS"
+    --ref "$tmp/ref.json" --tag-json "$tmp/tag.json" --commit-json "$tmp/commit.json" --archive "$tmp/acme.tar.gz")
+  if ! acme_fetch "${ACME_GIT_API}/ref/tags/${tag}" "$tmp/ref.json"; then
+    echo "Download failed."
+    return 1
+  fi
+  hash="$("${v[@]}" --print tag)" || { echo "$hash"; return 1; }
+  if ! acme_fetch "${ACME_GIT_API}/tags/${hash}" "$tmp/tag.json"; then
+    echo "Download failed."
+    return 1
+  fi
+  hash="$("${v[@]}" --print commit)" || { echo "$hash"; return 1; }
+  if ! acme_fetch "${ACME_GIT_API}/commits/${hash}" "$tmp/commit.json" ||
+    ! acme_fetch "${ACME_TARBALL_URL//"$placeholder"/$tag}" "$tmp/acme.tar.gz"; then
+    echo "Download failed."
+    return 1
+  fi
+  "${v[@]}" --out "$out"
+}
+
 # job_acme_update [TAG]: install the given (default: latest) acme.sh release.
 job_acme_update() {
-  local tag="${1:-}" tmp src ver new old url placeholder="{tag}"
+  local tag="${1:-}" tmp src ver new old
   echo "@@STEP acme_update"
   if ! acme_updates_allowed; then
     echo "acme.sh updates are disabled in this build of the package. acme.sh is updated with the package."
@@ -85,18 +124,16 @@ job_acme_update() {
   old="${AACME_VAR}/acme-sh.old"
   rm -rf "$tmp" "$new" "$old"
   mkdir -p "$tmp"
-  url="${ACME_TARBALL_URL//"$placeholder"/$tag}"
-  echo "Downloading acme.sh $ver from $url"
-  if ! curl -fsSL --max-time 300 "$url" -o "$tmp/acme.tar.gz" || ! tar -xzf "$tmp/acme.tar.gz" -C "$tmp"; then
-    echo "Download or extraction failed."
+  src="$tmp/src"
+  echo "Downloading acme.sh $ver and checking its signature..."
+  if ! acme_download_verified "$tag" "$tmp" "$src"; then
+    echo "acme.sh $ver was not installed. Nothing was changed."
     rm -rf "$tmp"
     echo "@@FAIL acme_update"
     return 1
   fi
-  src="$(find "$tmp" -mindepth 2 -maxdepth 2 -name acme.sh -type f | head -n1)"
-  src="${src%/acme.sh}"
   # Sanity checks: right version, and the parts Advanced ACME relies on.
-  if [ -z "$src" ] || [ "$(acme_sh_version "$src")" != "$ver" ] ||
+  if [ "$(acme_sh_version "$src")" != "$ver" ] ||
     [ ! -f "$src/deploy/synology_dsm.sh" ] || [ ! -f "$src/dnsapi/dns_ionos.sh" ] ||
     ! sh "$src/acme.sh" --version >/dev/null 2>&1; then
     echo "The downloaded archive does not look like acme.sh $ver. Nothing was changed."
@@ -158,4 +195,25 @@ acme_auto_update_due() {
   last="$(kv_get "$ACME_UPDATE_STATE" auto_checked 0)"
   [[ "$last" =~ ^[0-9]+$ ]] || last=0
   [ $(($(date +%s) - last)) -ge 86400 ]
+}
+
+# acme_auto_waited TAG: the release has been known for long enough.
+acme_auto_waited() {
+  local seen
+  [ "$(kv_get "$ACME_UPDATE_STATE" seen_tag)" = "$1" ] || return 1
+  seen="$(kv_get "$ACME_UPDATE_STATE" seen_time)"
+  [[ "$seen" =~ ^[0-9]+$ ]] || return 1
+  [ $(($(date +%s) - seen)) -ge $((ACME_AUTO_WAIT_DAYS * 86400)) ]
+}
+
+# acme_auto_tag: print the release to install automatically now, if any. Asks
+# once a day and leaves new releases alone until the waiting time is over.
+acme_auto_tag() {
+  local tag
+  acme_auto_update_due || return 1
+  touch "$ACME_UPDATE_STATE"
+  kv_set "$ACME_UPDATE_STATE" auto_checked "$(date +%s)"
+  tag="$(acme_latest_release)" || return 1
+  version_gt "${tag#v}" "$(acme_sh_version)" && acme_auto_waited "$tag" || return 1
+  printf '%s' "$tag"
 }

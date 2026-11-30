@@ -40,7 +40,7 @@ cp -a build/stage/target "$T"
 cp tests/dns_pebble.sh "$T/acme.sh/dnsapi/"
 echo "dns_pebble PEBBLE_CHALL_URL" >>"$T/share/dnsapi.keys"
 mkdir -p "$V" "$W/pkgdir"
-printf 'administrators:x:101:admin,root\nusers:x:100:bob\n' >"$W/group"
+printf 'administrators:x:101:admin,root,certbot,otpuser\nusers:x:100:bob\n' >"$W/group"
 printf 'admin_port="%s"\nsecure_admin_port="15501"\n' "$MOCK_PORT" >"$W/synoinfo.conf"
 
 jq '.pebble.profiles = {"default": {"description": "180 days like IONOS", "validityPeriod": 15552000}} | .pebble.listenAddress = "127.0.0.1:14000" | .pebble.managementListenAddress = "127.0.0.1:15000"' \
@@ -59,7 +59,7 @@ for _ in $(seq 1 50); do
 done
 
 export AACME_TARGET="$T" AACME_VAR="$V"
-export AACME_AUTH_CGI="$ROOT/tests/fake_authenticate.cgi" AACME_LOGIN_CGI=/bin/true
+export AACME_AUTH_CGI="$ROOT/tests/fake_authenticate.cgi"
 export AACME_GROUP_FILE="$W/group" AACME_SYNOINFO="$W/synoinfo.conf"
 export AACME_IONOS_API="http://127.0.0.1:${MOCK_PORT}/dns"
 export AACME_DOH_URL="http://127.0.0.1:${MOCK_PORT}/doh"
@@ -75,12 +75,15 @@ export Le_DNSSleep=1
 # Fake acme.sh releases for the update tests: 3.1.99 is valid, 3.1.98 is a
 # broken archive whose acme.sh reports a different version, 3.1.97 lacks the
 # DNS plugin used by the test certificates.
+ssh-keygen -q -t ed25519 -N "" -f "$W/key"
+printf 'acme.sh namespaces="git" %s\n' "$(cat "$W/key.pub")" >"$W/signers"
+export AACME_ACME_GIT_API="file://$W/git" AACME_ACME_SIGNERS="$W/signers"
 for v in 3.1.99 3.1.98 3.1.97; do
   mkdir -p "$W/rel/acme.sh-$v"
   cp -a vendor/acme.sh/. "$W/rel/acme.sh-$v/"
   [ "$v" = 3.1.97 ] || cp tests/dns_pebble.sh "$W/rel/acme.sh-$v/dnsapi/"
   sed -i "s/^VER=.*/VER=$([ "$v" = 3.1.98 ] && echo 3.1.96 || echo "$v")/" "$W/rel/acme.sh-$v/acme.sh"
-  tar -czf "$W/acme-$v.tar.gz" -C "$W/rel" "acme.sh-$v"
+  python3 -I tests/fake_release.py "$W/rel/acme.sh-$v" "$v" "$W/key" "$W"
 done
 printf '{"tag_name": "3.1.99"}' >"$W/latest.json"
 export AACME_ACME_RELEASES_API="file://$W/latest.json" AACME_ACME_TARBALL_URL="file://$W/acme-{tag}.tar.gz"
@@ -123,6 +126,40 @@ r="$(FAKE_DSM_USER="" cgi action=status)"
 check "anonymous request is refused" '[ "$(jq -r .error <<<"$r")" = not_logged_in ]' "$r"
 
 echo "== Status and settings"
+r="$(HTTP_X_SYNO_TOKEN='x&user=root' cgi action=status)"
+check "malformed token is refused" '[ "$(jq -r .error <<<"$r")" = not_logged_in ]' "$r"
+r="$(HTTP_X_SYNO_TOKEN='aB3._-x' cgi action=status)"
+check "normal token is accepted" '[ "$(jq -r .ok <<<"$r")" = true ]' "$r"
+
+echo "== DSM connection"
+conn() { bash -c '. "$AACME_TARGET/lib/all.sh"; '"$1" 2>&1; }
+hook_conn() { sh -c 'set -- x; . "$AACME_TARGET/acme.sh/deploy/advanced_acme_dsm.sh"; _aad_settings="$AACME_VAR/settings.conf"; _aad_detect; echo "$SYNO_SCHEME $SYNO_HOSTNAME $SYNO_PORT"' 2>&1; }
+printf '{"port":%s,"https":{"hsts":false},"ssl":{"port":15501}}' "$MOCK_PORT" >"$W/DSM.json"
+printf '[dms]\ndst.ports="%s/tcp"\n[dms_https]\ndst.ports="15501/tcp"\n[http]\ndst.ports="80/tcp"\n' "$MOCK_PORT" >"$W/synow3.sc"
+for src in json sc; do
+  [ "$src" = json ] && f="AACME_DSM_JSON=$W/DSM.json" || f="AACME_DSM_SC=$W/synow3.sc"
+  out="$(export "${f?}" AACME_SYNOINFO=/nonexistent; conn 'dsm_detect; echo "$DSM_SCHEME $DSM_HOST $DSM_PORT $DSM_INSECURE"'; hook_conn)"
+  check "changed DSM port found ($src), wizard and deploy hook agree" '[ "$out" = "http localhost $MOCK_PORT 
+http localhost $MOCK_PORT" ]' "$out"
+done
+out="$(AACME_DSM_JSON=/nonexistent AACME_SYNOINFO=/nonexistent conn 'dsm_ports http; dsm_ports https')"
+check "DSM standard ports as the last resort" '[ "$out" = "5000
+5001" ]' "$out"
+cgi action=settings_set key=dsm_host value=example.invalid >/dev/null
+out="$(conn 'dsm_detect; echo "$DSM_SCHEME [$DSM_INSECURE]"'; hook_conn)"
+check "foreign host: HTTPS only, certificate checked" '[ "$(sed -n 1p <<<"$out")" = "https []" ] && grep -q "^https example.invalid " <<<"$out"' "$out"
+cgi action=settings_set key=dsm_host value= >/dev/null
+
+echo "== No secrets on command lines"
+mkdir -p "$W/bin"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>%s/curl.args\nexec %s "$@"\n' "$W" "$(command -v curl)" >"$W/bin/curl"
+chmod 755 "$W/bin/curl"
+out="$(conn 'PATH="'"$W"'/bin:$PATH"; DSM_NO_DEVICE=1 dsm_login certbot "s3cret pass&=" && echo "in $DSM_SID"; dsm_call SYNO.Core.Certificate.CRT list; dsm_logout; IONOS_PREFIX=pfx123 IONOS_SECRET=secret456 cmd_ionos_zones; dsm_login certbot "quo\"te\\ back
+line"')"
+check "sign-in, calls and the IONOS key check work" 'grep -q "^in sid-certbot" <<<"$out" && grep -q def01 <<<"$out" && grep -q other.test <<<"$out"' "$out"
+check "passwords, session ids and API keys are not visible to other users" '[ -s "$W/curl.args" ] && ! grep -qE "s3cret|sid-certbot|secret456|quo|tok" "$W/curl.args"' "$(cat "$W/curl.args")"
+rm -rf "$V/acme/account.conf"
+
 r="$(cgi action=status)"
 BUNDLED_VER="$(cat vendor/acme.sh/VERSION.txt)"
 check "status ok, acme.sh version reported" '[ "$(jq -r .acme_version <<<"$r")" = "$BUNDLED_VER" ] && [ "$(jq -r .acme.updated <<<"$r")" = false ] && [ "$(jq -r .dsm.configured <<<"$r")" = false ]' "$r"
@@ -270,11 +307,51 @@ echo "== Expert console"
 r="$(cgi action=expert "args=--list")"
 j="$(wait_job "$(jq -r .job <<<"$r")")"
 check "acme.sh --list runs" '[ "$(jq -r .rc <<<"$j")" = 0 ] && grep -q nas.example.test <<<"$(jq -r .log <<<"$j")"' "$(jq -r .log <<<"$j")"
-r="$(cgi action=expert "args=--upgrade")"
-check "--upgrade blocked" '[ "$(jq -r .error <<<"$r")" = expert_option_blocked ]' "$r"
-r="$(cgi action=expert "args=--home
-/tmp")"
-check "--home blocked" '[ "$(jq -r .error <<<"$r")" = expert_option_blocked ]' "$r"
+for o in --upgrade --install --installcert --home --config-home --cert-home --certhome --accountconf --branch; do
+  r="$(cgi action=expert "args=--list
+$o
+/tmp" confirm_pass="s3cret pass&=")"
+  check "$o blocked, with the password too" '[ "$(jq -r .error <<<"$r")" = expert_option_blocked ]' "$r"
+done
+HOOK="args=--list
+--reloadcmd
+touch $W/hook-ran"
+n="$(cgi action=jobs | jq '.jobs | length')"
+r="$(FAKE_DSM_USER=certbot cgi action=expert "$HOOK")"
+check "other options need the password" '[ "$(jq -r .error <<<"$r")" = confirm_required ]' "$r"
+r="$(FAKE_DSM_USER=certbot cgi action=expert "$HOOK" confirm_pass=wrong)"
+check "wrong password refused" '[ "$(jq -r .error <<<"$r")" = confirm_failed ]' "$r"
+r="$(FAKE_DSM_USER=otpuser cgi action=expert "$HOOK" "confirm_pass=s3cret pass&=")"
+check "the password of another administrator does not count" '[ "$(jq -r .error <<<"$r")" = confirm_failed ]' "$r"
+r="$(FAKE_DSM_USER=otpuser cgi action=expert "$HOOK" confirm_pass=pw)"
+check "2-step verification code required" '[ "$(jq -r .error <<<"$r")" = confirm_otp ]' "$r"
+check "nothing was run or queued" '[ "$(cgi action=jobs | jq ".jobs | length")" = "$n" ] && [ ! -e "$W/hook-ran" ]'
+r="$(FAKE_DSM_USER=otpuser cgi action=expert "$HOOK" confirm_pass=pw confirm_otp=123456)"
+j="$(wait_job "$(jq -r .job <<<"$r")")"
+check "accepted with password and code" '[ "$(jq -r .rc <<<"$j")" = 0 ]' "$r $j"
+check "the sign-in is not stored and registers no device" '! grep -rq "123456\|confirm_pass" "$V/secrets" "$V/acme" "$V/settings.conf" && [ "$(mock_state | jq -r ".logins[-1].device_name")" = null ]'
+r="$(FAKE_DSM_USER=certbot cgi action=expert "$HOOK")"
+check "the next call needs the password again" '[ "$(jq -r .error <<<"$r")" = confirm_required ]' "$r"
+check "confirmed call is in the history" 'grep -q "\"expert_confirmed\",\"a\":{\"user\":\"otpuser\"" "$V/logs/activity.log"'
+# A new five-minute window must not begin in the middle of these checks.
+while [ $(($(date +%s) % 300)) -gt 240 ]; do sleep 5; done
+rm -rf "$V/confirm"
+logins() { mock_state | jq '.logins | length'; }
+n="$(logins)"
+for _ in $(seq 40); do cgi action=expert "$HOOK" confirm_pass=guess >/dev/null & done
+wait $(jobs -p | grep -vxF "$(printf '%s\n' "${PIDS[@]}")")
+check "40 wrong passwords at once: DSM is asked five times" '[ $(($(logins) - n)) = 5 ]' "$(($(logins) - n))"
+r="$(FAKE_DSM_USER=certbot cgi action=expert "$HOOK" "confirm_pass=s3cret pass&=")"
+check "locked after five wrong passwords, even for the right one" '[ "$(jq -r .error <<<"$r")" = confirm_locked ]' "$r"
+r="$(cgi action=expert args=--list)"
+check "harmless calls still work while locked" '[ "$(jq -r .ok <<<"$r")" = true ]' "$r"
+wait_job "$(jq -r .job <<<"$r")" >/dev/null
+for d in "$V"/confirm/*; do mv "$d" "$V/confirm/1-${d##*-}"; done
+r="$(FAKE_DSM_USER=certbot cgi action=expert "$HOOK" "confirm_pass=s3cret pass&=")"
+j="$(wait_job "$(jq -r .job <<<"$r")")"
+check "works again after the waiting time, success clears the counter" '[ "$(jq -r .rc <<<"$j")" = 0 ] && [ -z "$(ls -A "$V/confirm")" ]' "$r $j"
+r="$(AACME_SYNOINFO=/nonexistent FAKE_DSM_USER=certbot cgi action=expert "$HOOK" "confirm_pass=s3cret pass&=")"
+check "DSM not reachable: refused, not counted as a wrong password" '[ "$(jq -r .error <<<"$r")" = confirm_unreachable ] && [ -z "$(ls -A "$V/confirm")" ]' "$r"
 r="$(cgi action=jobs)"
 check "job history listed" '[ "$(jq ".jobs | length" <<<"$r")" -ge 5 ]' "$r"
 
@@ -287,6 +364,40 @@ check "service starts" '[ $? = 0 ] && [ "$(jq -r .service_running <<<"$(cgi acti
 package/scripts/start-stop-status stop
 package/scripts/start-stop-status status
 check "service stops" '[ $? = 3 ]'
+
+echo "== acme.sh updates: signature check"
+mkdir -p "$W/bad"
+for d in changed-byte changed-mode missing-file added-file duplicate-file other-top parent-path absolute-path symlink hardlink \
+  device file-as-folder cut-off error-page bomb unsigned no-signature altered-tag wrong-tag-hash other-version altered-commit broken-json; do
+  rm -rf "$W/bad" "$V/acme-sh"
+  mkdir -p "$W/bad"
+  python3 -I tests/fake_release.py "$W/rel/acme.sh-3.1.99" 3.1.99 "$W/key" "$W/bad" "$d" 2>/dev/null
+  r="$(AACME_ACME_GIT_API="file://$W/bad/git" AACME_ACME_TARBALL_URL="file://$W/bad/acme-{tag}.tar.gz" cgi action=acme_update tag=3.1.99)"
+  j="$(wait_job "$(jq -r .job <<<"$r")")"
+  check "refused: $d" '[ "$(jq -r .rc <<<"$j")" != 0 ] && grep -q "Refused: " <<<"$(jq -r .log <<<"$j")" && [ ! -e "$V/acme-sh" ] && [ ! -e "$V/acme-sh.tmp" ] && [ ! -e "$W/bad/evil" ] && [ ! -e /tmp/escaped ] && [ ! -e "$V/escaped" ]' "$(jq -r .log <<<"$j")"
+done
+try_update() { r="$(cgi action=acme_update tag=3.1.99)"; j="$(wait_job "$(jq -r .job <<<"$r")")"; }
+ssh-keygen -q -t ed25519 -N "" -f "$W/key2"
+printf 'acme.sh namespaces="git" %s\n' "$(cat "$W/key2.pub")" >"$W/signers2"
+AACME_ACME_SIGNERS="$W/signers2" try_update
+check "refused: signed by somebody else" '[ "$(jq -r .rc <<<"$j")" != 0 ] && grep -q "not from the author" <<<"$(jq -r .log <<<"$j")" && [ ! -e "$V/acme-sh" ]' "$(jq -r .log <<<"$j")"
+printf 'acme.sh namespaces="file" %s\n' "$(cat "$W/key.pub")" >"$W/signers2"
+AACME_ACME_SIGNERS="$W/signers2" try_update
+check "refused: key not meant for git tags" '[ "$(jq -r .rc <<<"$j")" != 0 ] && [ ! -e "$V/acme-sh" ]' "$(jq -r .log <<<"$j")"
+AACME_ACME_SIGNERS=/nonexistent try_update
+check "refused: no signers file" '[ "$(jq -r .rc <<<"$j")" != 0 ] && [ ! -e "$V/acme-sh" ]' "$(jq -r .log <<<"$j")"
+mv "$W/acme-3.1.99.tar.gz" "$W/acme-real.tar.gz"
+cp "$W/acme-3.1.97.tar.gz" "$W/acme-3.1.99.tar.gz"
+try_update
+check "refused: another release under this name" '[ "$(jq -r .rc <<<"$j")" != 0 ] && grep -q "differs from what the author signed" <<<"$(jq -r .log <<<"$j")"' "$(jq -r .log <<<"$j")"
+rm "$W/acme-3.1.99.tar.gz"
+try_update
+check "archive missing: nothing installed" '[ "$(jq -r .rc <<<"$j")" != 0 ] && [ ! -e "$V/acme-sh" ]' "$(jq -r .log <<<"$j")"
+mv "$W/acme-real.tar.gz" "$W/acme-3.1.99.tar.gz"
+mkdir -p "$W/nokeygen"
+for c in $(compgen -c | sort -u); do p="$(type -P "$c")" && [ "$c" != ssh-keygen ] && ln -sf "$p" "$W/nokeygen/$c" 2>/dev/null; done
+out="$(cd "$W" && t="$(jq -r .object.sha git/ref/tags/3.1.99)" && PATH="$W/nokeygen" python3 -I "$T/lib/acmeverify.py" --tag 3.1.99 --signers signers --ref git/ref/tags/3.1.99 --tag-json "git/tags/$t" --print commit 2>&1)"
+check "refused: no ssh-keygen on the system" 'grep -q "Refused: the signature cannot be checked" <<<"$out"' "$out"
 
 echo "== acme.sh updates"
 r="$(cgi action=acme_check)"
@@ -325,6 +436,21 @@ due() { bash -c '. "$AACME_TARGET/lib/all.sh"; acme_auto_update_due'; }
 check "auto update due once enabled" 'due'
 printf 'auto_checked=%s\n' "$(date +%s)" >>"$V/acme_update.conf"
 check "auto update not due again within a day" '! due'
+"$T/bin/advanced-acme" acme-revert >/dev/null
+auto_tag() { sed -i '/^auto_checked=/d' "$V/acme_update.conf"; bash -c '. "$AACME_TARGET/lib/all.sh"; acme_auto_tag'; }
+sed -i '/^seen_/d' "$V/acme_update.conf"
+out="$(auto_tag)"
+check "automatic update leaves a new release alone at first" '[ -z "$out" ] && grep -q "^seen_tag=3.1.99$" "$V/acme_update.conf"' "$out"
+sed -i "s/^seen_time=.*/seen_time=$(($(date +%s) - 6 * 86400))/" "$V/acme_update.conf"
+out="$(auto_tag)"
+check "still not after six days" '[ -z "$out" ]' "$out"
+sed -i "s/^seen_time=.*/seen_time=$(($(date +%s) - 7 * 86400 - 60))/" "$V/acme_update.conf"
+out="$(auto_tag)"
+check "installed after seven days" '[ "$out" = 3.1.99 ]' "$out"
+printf '{"tag_name": "3.1.100"}' >"$W/latest.json"
+out="$(auto_tag)"
+check "a newer release starts its own waiting time" '[ -z "$out" ] && grep -q "^seen_tag=3.1.100$" "$V/acme_update.conf"' "$out"
+printf '{"tag_name": "3.1.99"}' >"$W/latest.json"
 cgi action=settings_set key=acme_auto_update value=0 >/dev/null
 check "auto update off" '! due'
 # Builds such as SynoCommunity's update acme.sh only with the package.
@@ -486,6 +612,10 @@ check "stale job without pid file is reported as failed" '[ "$(jq -r .state <<<"
 echo "== Remove"
 r="$(cgi action=remove id=nas.example.test)"
 check "certificate removed from management" '[ "$(jq -r .ok <<<"$r")" = true ] && [ "$(jq ".certs | length" <<<"$(cgi action=certs)")" = 0 ]' "$r"
+for id in ca . deploy dnsapi notify http.header; do
+  r="$(cgi action=remove "id=$id")"
+  check "no certificate, not removed: $id" '[ "$(jq -r .error <<<"$r")" = cert_not_found ] && [ -f "$V/acme/ca/localhost/dir/account.key" ]' "$r"
+done
 r="$(cgi action=remove "id=../../etc")"
 check "path traversal in id rejected" '[ "$(jq -r .error <<<"$r")" = cert_not_found ]' "$r"
 

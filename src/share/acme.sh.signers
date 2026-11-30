@@ -1,0 +1,3 @@
+# Keys that sign acme.sh release tags (ssh-keygen allowed signers format).
+# Listed at https://api.github.com/users/Neilpang/ssh_signing_keys
+acme.sh namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBTjI0HBJn3uhfT2DsNcFybfAZi3ADbIacMpz1BItKdB

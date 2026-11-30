@@ -100,7 +100,7 @@ cmd_certs() {
   for dir in "$ACME_CFG"/*/; do
     dir="${dir%/}"
     [ -d "$dir" ] || continue
-    case "$(basename "$dir")" in ca | deploy | dnsapi | notify) continue ;; esac
+    valid_cert_id "$(basename "$dir")" || continue
     out="$(cert_json "$dir")" || continue
     [ "$first" = 1 ] || printf ','
     first=0
@@ -123,7 +123,7 @@ cmd_remove() {
   domain="${id%_ecc}"
   [ "$domain" != "$id" ] && ecc=(--ecc)
   dir="${ACME_CFG}/${id}"
-  if [ ! -d "$dir" ]; then
+  if ! cert_exists "$id"; then
     printf '{"ok":false,"error":"cert_not_found"}'
     return 0
   fi

@@ -1166,20 +1166,20 @@
     add(body, wizNav(2, next));
   }
 
-  // DSM account form, used by the wizard and the settings page. By default
-  // Advanced ACME creates its own account "advanced-acme" with a one-time
-  // sign-in; an existing account can be entered instead. For NAS that enforce
-  // 2-step verification for all administrators, a DSM task (no account) is the
-  // third way. When DSM refuses the account for that reason, the form switches
-  // to a focused view with only what the task needs; "aside" lists elements
-  // around the form that are hidden in that view.
+  // Form for the way certificates get into DSM, used by the wizard and the
+  // settings page. By default Advanced ACME creates a DSM task (no account is
+  // stored) with a one-time sign-in. An account of its own ("advanced-acme") or
+  // an existing account are offered under "more options". When DSM refuses the
+  // account because it enforces 2-step verification for all administrators, the
+  // form switches to a focused view with only what the task needs; "aside" lists
+  // elements around the form that are hidden in that view.
   function dsmAccountForm(onSuccess, compact, startMode, aside) {
     const userIn = input({ autocomplete: "username" });
     const passIn = input({ type: "password", autocomplete: "current-password" });
     const otpIn = input({ inputmode: "numeric", maxlength: "8", placeholder: t("dsm.otp_placeholder") });
     const result = el("div");
     const name = "m" + Math.random().toString(36).slice(2, 8);
-    let mode = startMode || "auto";
+    let mode = startMode || "task";
 
     const intro = el("p", { class: "muted" });
     const dedicated = el("details", { class: "advanced" }, el("summary", null, t("dsm.dedicated_title")),
@@ -1200,14 +1200,14 @@
       return el("label", { class: "radio-card" }, radio,
         el("div", null, el("strong", null, title), el("div", { class: "sub" }, sub)));
     }
-    const taskOpt = opt("task", t("dsm.mode_task"), t("dsm.mode_task_help"));
-    const choice = el("div", { class: "radio-list" },
+    const accountOpts = [
       opt("auto", t("dsm.mode_auto"), t("dsm.mode_auto_help")),
-      opt("existing", t("dsm.mode_existing"), t("dsm.mode_existing_help")),
-      taskOpt);
-    let taskShown = mode === "task";
+      opt("existing", t("dsm.mode_existing"), t("dsm.mode_existing_help"))];
+    const choice = el("div", { class: "radio-list" },
+      opt("task", t("dsm.mode_task"), t("dsm.mode_task_help")), accountOpts);
+    let accountsShown = mode !== "task";
     const moreLink = el("button", { type: "button", class: "link-button",
-      onclick: () => { taskShown = true; render(); } }, t("dsm.more_options"));
+      onclick: () => { accountsShown = true; render(); } }, t("dsm.more_options"));
 
     // Focused view for the DSM task.
     const focusInfo = el("div");
@@ -1220,7 +1220,6 @@
 
     function focusTask(refused) {
       focused = true;
-      taskShown = true;
       mode = "task";
       radios.task.checked = true;
       fill(focusInfo, notice("info", refused ? t("dsm.task_focus_otp") : t("dsm.task_focus")));
@@ -1231,15 +1230,15 @@
 
     function unfocus() {
       focused = false;
-      taskShown = true;
+      accountsShown = true;
       fill(focusInfo);
       render();
     }
 
     function render() {
       for (const e of [choice, intro].concat(aside || [])) e.hidden = focused;
-      taskOpt.hidden = !taskShown;
-      moreLink.hidden = focused || taskShown;
+      for (const e of accountOpts) e.hidden = !accountsShown;
+      moreLink.hidden = focused || accountsShown;
       if (compact) intro.hidden = true;
       how.hidden = backLink.hidden = !focused;
       intro.textContent = mode === "auto" ? t("dsm.auto_intro", { name: "advanced-acme" }) :
@@ -1423,6 +1422,8 @@
             })));
       } else if (st.configured) {
         add(dsmBox, notice("ok", t("settings.dsm_configured", { user: st.user })),
+          notice("info", t("settings.dsm_switch_task"), " ",
+            button(t("settings.dsm_switch_task_action"), { small: true, onclick: () => showForm("task") })),
           st.managed ? el("p", { class: "muted" }, t("settings.dsm_managed")) : null,
           st.two_factor_token ? el("p", { class: "muted" }, t("settings.dsm_2fa_token")) : null,
           el("div", { class: "actions" },
@@ -1689,13 +1690,38 @@ add(view, notice("info", t("expert.intro")));
 
     const cmd = input({ class: "mono", placeholder: "--list" });
     const out = el("div");
-    async function run(line) {
+    const confirmBox = el("div");
+    async function run(line, confirmation) {
       let l = (line || cmd.value).trim().replace(/^acme\.sh\s+/, "");
       const args = splitArgs(l);
       if (!args || !args.length) return toast(t("expert.parse_error"), "error");
-      const r = await api("expert", { args: args.join("\n") });
+      const r = await api("expert", Object.assign({ args: args.join("\n") }, confirmation));
+      if (!r.ok && /^confirm_/.test(r.error || "")) return askConfirmation(l, r.error);
+      fill(confirmBox);
       if (!r.ok) return toast(errText(r.error), "error");
       trackJob(r.job, out, { openLog: true });
+    }
+
+    // Commands outside the list of well-known options need the password of the
+    // signed-in administrator, for this one call (see lib/expert.sh).
+    function askConfirmation(line, error) {
+      const pass = input({ type: "password", autocomplete: "current-password" });
+      const otp = input({ inputmode: "numeric", maxlength: "8", placeholder: t("dsm.otp_placeholder") });
+      const go = () => {
+        const confirmation = { confirm_pass: pass.value, confirm_otp: otp.value.trim() };
+        pass.value = "";
+        otp.value = "";
+        run(line, confirmation);
+      };
+      for (const i of [pass, otp]) i.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
+      fill(confirmBox, el("section", { class: "panel inset" },
+        error === "confirm_required" ? null : notice("error", errText(error)),
+        el("p", null, t("expert.confirm_text")),
+        el("pre", { class: "snippet" }, "acme.sh " + line),
+        el("div", { class: "form" }, field(t("dsm.password"), pass), field(t("dsm.otp"), otp)),
+        el("div", { class: "actions" }, button(t("expert.confirm_run"), { kind: "primary", onclick: go }),
+          button(t("common.cancel"), { onclick: () => fill(confirmBox) }))));
+      pass.focus();
     }
     cmd.addEventListener("keydown", (e) => { if (e.key === "Enter") run(); });
 
@@ -1711,6 +1737,7 @@ add(view, notice("info", t("expert.intro")));
         "--issue --server https://acme.ionos.com/directory --dns dns_ionos -d nas.example.com --keylength 2048 --days -30\n" +
         "--deploy -d nas.example.com --deploy-hook advanced_acme_dsm\n" +
         "--set-notify --notify-hook mail"),
+      confirmBox,
       out));
 
     add(view, el("section", { class: "panel" },

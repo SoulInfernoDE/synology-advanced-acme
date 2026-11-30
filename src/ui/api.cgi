@@ -19,7 +19,6 @@ fi
 . "${AACME_TARGET}/lib/all.sh"
 
 AUTH_CGI="${AACME_AUTH_CGI:-/usr/syno/synoman/webman/modules/authenticate.cgi}"
-LOGIN_CGI="${AACME_LOGIN_CGI:-/usr/syno/synoman/webman/login.cgi}"
 GROUP_FILE="${AACME_GROUP_FILE:-/etc/group}"
 
 respond() {
@@ -41,13 +40,10 @@ deny() {
 # --- Authentication -----------------------------------------------------------
 
 auth_user() {
-  local token="${HTTP_X_SYNO_TOKEN:-}" out
-  if [ -z "$token" ]; then
-    # CSRF protection may be off, or the token was not passed: ask DSM for the
-    # token that belongs to this session cookie.
-    out="$(REQUEST_METHOD=GET QUERY_STRING="" "$LOGIN_CGI" 2>/dev/null)"
-    token="$(printf '%s' "$out" | grep -o '"SynoToken" *: *"[^"]*"' | head -n1 | sed 's/.*"\([^"]*\)"$/\1/')"
-  fi
+  # The token comes from the desktop page (empty when DSM's CSRF protection is
+  # off). It goes into a query string, so only plain characters are accepted.
+  local token="${HTTP_X_SYNO_TOKEN:-}"
+  [[ "$token" =~ ^[A-Za-z0-9._-]*$ ]] || return 0
   REQUEST_METHOD=GET QUERY_STRING="SynoToken=${token}" HTTP_X_SYNO_TOKEN="$token" "$AUTH_CGI" 2>/dev/null | tr -d '\r\n'
 }
 
@@ -64,6 +60,13 @@ is_admin() {
 
 urldecode() {
   local s="${1//+/ }" out="" c
+  # Well-formed input in one go; the loop below is slow for long values.
+  if [[ ! "$s" =~ %($|.$|[^0-9A-Fa-f]|.[^0-9A-Fa-f]) ]]; then
+    s="${s//\\/\\\\}"
+    printf '%b' "${s//%/\\x}"
+    return 0
+  fi
+  [ "${#s}" -le 65536 ] || return 0
   while [[ "$s" =~ ^([^%]*)%([0-9A-Fa-f]{2})(.*)$ ]]; do
     out+="${BASH_REMATCH[1]}"
     printf -v c "\\x${BASH_REMATCH[2]}"
@@ -173,7 +176,7 @@ act_register() {
 
 act_cert_job() {
   local type="$1" id
-  valid_cert_id "$(p id)" && [ -d "${ACME_CFG}/$(p id)" ] || fail cert_not_found
+  cert_exists "$(p id)" || fail cert_not_found
   [ -n "$(p otp)" ] && export AACME_DSM_OTP="$(p otp)"
   id="$(job_spawn "$type" "$(p id)" -- "$(p id)")"
   respond "{\"ok\":true,\"job\":$(json_str "$id")}"
@@ -185,13 +188,11 @@ act_expert() {
     args+=("$a")
   done <<<"$(p args)"
   [ "${#args[@]}" -gt 0 ] && [ -n "${args[0]}" ] || fail invalid_args
-  for a in "${args[@]}"; do
-    case "$a" in
-      --upgrade | --install* | --uninstall* | --home | --config-home | --cert-home | --auto-upgrade | --upgrade=*)
-        fail expert_option_blocked
-        ;;
-    esac
-  done
+  expert_blocked "${args[@]}" && fail expert_option_blocked
+  if ! expert_safe "${args[@]}"; then
+    confirm_password "$USER_NAME" "$(p confirm_pass)" "$(p confirm_otp)" || fail "$CONFIRM_ERR"
+    activity_log expert_confirmed user "$USER_NAME" command "${args[0]}"
+  fi
   id="$(job_spawn expert "acme.sh ${args[0]}" -- "${args[@]}")"
   respond "{\"ok\":true,\"job\":$(json_str "$id")}"
 }
@@ -241,7 +242,7 @@ case "$(p action)" in
     respond "$(cmd_remove "$(p id)")"
     ;;
   set_target)
-    valid_cert_id "$(p id)" && [ -d "${ACME_CFG}/$(p id)" ] || fail cert_not_found
+    cert_exists "$(p id)" || fail cert_not_found
     desc="$(p dsm_desc)"
     single_line "$desc" && [[ "$desc" != *\\* ]] && [ "${#desc}" -le 120 ] || fail invalid_desc
     respond "$(cmd_set_target "$(p id)" "$desc")"

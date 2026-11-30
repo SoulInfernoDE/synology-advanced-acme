@@ -36,6 +36,7 @@ codes |= set(re.findall(r'"error":"([a-z_]+)"', backend))
 codes |= set(re.findall(r'dsm_svc_fail (dsm_svc_[a-z_]+)', backend))
 codes |= set(re.findall(r'"error":"(dsm_task_[a-z_]+)"', backend))
 codes |= {"dsm_task_jq_missing"}
+codes |= set(re.findall(r'CONFIRM_ERR=(confirm_[a-z_]+)', backend))
 codes.discard("dsm_task_")
 # Steps in the history (activity_log EVENT ...).
 used |= {f"activity.{e}" for e in re.findall(r'activity_log ([a-z_]+)', backend)}

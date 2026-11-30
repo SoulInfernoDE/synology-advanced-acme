@@ -55,7 +55,7 @@ EOF
 
 # The renewal service started by DSM through start-stop-status.
 service_loop() {
-  local child="" id
+  local child="" id tag
   echo "$$" >"${AACME_VAR}/service.pid"
   trap '[ -n "$child" ] && kill "$child" 2>/dev/null; rm -f "${AACME_VAR}/service.pid"; exit 0' TERM INT
   log_line "service started"
@@ -65,11 +65,10 @@ service_loop() {
   wait "$child"
   while true; do
     rotate_log "${AACME_LOGS}/service.log"
-    if acme_auto_update_due; then
-      kv_set "$ACME_UPDATE_STATE" auto_checked "$(date +%s)"
+    if tag="$(acme_auto_tag)"; then
       id="$(job_prepare acme_update "auto")"
-      log_line "automatic acme.sh update check (job ${id})"
-      (job_run acme_update "$id")
+      log_line "automatic update to acme.sh ${tag} (job ${id})"
+      (job_run acme_update "$id" "$tag")
       acme_select_home
     fi
     id="$(job_prepare cron "")"

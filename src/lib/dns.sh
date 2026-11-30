@@ -71,7 +71,7 @@ cmd_ionos_zones() {
     printf '{"ok":false,"error":"ionos_no_key"}'
     return 0
   fi
-  resp="$(curl -s --max-time 20 -w '\n%{http_code}' -H "X-API-Key: ${prefix}.${secret}" \
+  resp="$(curl_opt header "X-API-Key: ${prefix}.${secret}" | curl -s --max-time 20 -w '\n%{http_code}' -K - \
     -H "Accept: application/json" "${IONOS_DNS_API}/v1/zones" 2>/dev/null)"
   code="${resp##*$'\n'}"
   body="${resp%$'\n'*}"

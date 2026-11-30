@@ -10,6 +10,8 @@
 . "${AACME_TARGET}/lib/certs.sh"
 # shellcheck source=dns.sh
 . "${AACME_TARGET}/lib/dns.sh"
+# shellcheck source=expert.sh
+. "${AACME_TARGET}/lib/expert.sh"
 # shellcheck source=jobs.sh
 . "${AACME_TARGET}/lib/jobs.sh"
 # shellcheck source=acmepatch.sh

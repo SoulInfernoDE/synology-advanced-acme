@@ -199,6 +199,21 @@ setting() {
   kv_get "$AACME_SETTINGS" "$key" "$def"
 }
 
+# --- curl --------------------------------------------------------------------
+
+# curl_opt NAME VALUE: one line for "curl -K -". Passwords, session ids and API
+# keys are passed this way, because command lines are visible to every local
+# user. (printf is built into the shell.)
+curl_opt() {
+  local v="$2"
+  v="${v//\\/\\\\}"
+  v="${v//\"/\\\"}"
+  v="${v//$'\n'/\\n}"
+  v="${v//$'\r'/\\r}"
+  v="${v//$'\t'/\\t}"
+  printf '%s = "%s"\n' "$1" "$v"
+}
+
 # --- Validation --------------------------------------------------------------
 
 valid_domain() {
@@ -210,9 +225,14 @@ valid_domain() {
 valid_alias_domain() { [[ "$1" != \** ]] && valid_domain "$1"; }
 
 valid_cert_id() {
-  # acme.sh directory name: <domain> or <domain>_ecc
+  # acme.sh directory name: <domain> or <domain>_ecc. The other folders in
+  # acme.sh's config home are no certificates ("ca" holds the account keys).
+  case "$1" in ca | deploy | dnsapi | notify | . | .* | -*) return 1 ;; esac
   [[ "$1" =~ ^(\*\.)?[A-Za-z0-9.-]+(_ecc)?$ ]] && [[ "$1" != *..* ]]
 }
+
+# cert_exists CERT_ID: acme.sh manages a certificate of this name.
+cert_exists() { valid_cert_id "$1" && [ -f "${ACME_CFG}/$1/${1%_ecc}.conf" ]; }
 
 valid_https_url() {
   [[ "$1" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~%/+-]*)?$ ]]

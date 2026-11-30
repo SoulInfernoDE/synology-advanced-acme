@@ -71,7 +71,12 @@ advanced_acme_dsm_deploy() {
   # The synology_dsm hook falls back to values saved in the domain config when
   # a variable is empty (e.g. "" for the DSM default certificate). Our settings
   # are the single source of truth, so drop those saved values first.
-  _aad_forget SYNO_CERTIFICATE SYNO_DEVICE_ID SYNO_USERNAME SYNO_PASSWORD
+  # A stored 2FA secret next to the password would undo the second factor, and
+  # the SynoToken stays on.
+  SYNO_TOTP_SECRET=""
+  SYNO_USE_TOKEN=""
+  export SYNO_TOTP_SECRET SYNO_USE_TOKEN
+  _aad_forget SYNO_CERTIFICATE SYNO_DEVICE_ID SYNO_USERNAME SYNO_PASSWORD SYNO_TOTP_SECRET SYNO_USE_TOKEN
 
   _aad_hook="$(dirname "$_deployApi")/synology_dsm.sh"
   if ! . "$_aad_hook"; then
@@ -174,22 +179,51 @@ _aad_status() {
   _aad_kvset "$_aad_meta" deploy_time "$(date +%s)"
 }
 
+# _aad_ports http|https: the ports DSM may use (see dsm_ports in lib/dsm.sh).
+_aad_ports() {
+  if [ "$1" = https ]; then
+    set -- .ssl.port secure_admin_port _https 5001
+  else
+    set -- .port admin_port "" 5000
+  fi
+  {
+    jq -r "$1 // empty" "${AACME_DSM_JSON:-/usr/syno/etc/www/DSM.json}" 2>/dev/null
+    for _aad_name in dms dsm; do
+      sed -n "/^\[${_aad_name}$3\]/,/^\[/s/^dst\.ports=\"\{0,1\}\([0-9]*\)\/tcp.*/\1/p" \
+        "${AACME_DSM_SC:-/usr/syno/etc/services.d/synow3.sc}" 2>/dev/null
+    done
+    sed -n "s/^$2=\"\{0,1\}\([0-9]*\)\"\{0,1\}\$/\1/p" "${AACME_SYNOINFO:-/etc/synoinfo.conf}" 2>/dev/null
+    echo "$4"
+  } | grep -E '^[0-9]{1,5}$' | awk '!seen[$0]++'
+}
+
+# Without a fixed connection in the settings: plain HTTP is only used on
+# localhost, other hosts get the password over verified HTTPS.
 _aad_detect() {
   SYNO_HOSTNAME="$(_aad_kv "$_aad_settings" dsm_host)"
   [ -n "$SYNO_HOSTNAME" ] || SYNO_HOSTNAME=localhost
   SYNO_SCHEME="$(_aad_kv "$_aad_settings" dsm_scheme)"
   SYNO_PORT="$(_aad_kv "$_aad_settings" dsm_port)"
   [ -n "$SYNO_SCHEME" ] && [ -n "$SYNO_PORT" ] && return 0
-  _aad_info="${AACME_SYNOINFO:-/etc/synoinfo.conf}"
-  _aad_http="$(sed -n 's/^admin_port="\{0,1\}\([0-9]*\)"\{0,1\}$/\1/p' "$_aad_info" 2>/dev/null | head -n1)"
-  _aad_https="$(sed -n 's/^secure_admin_port="\{0,1\}\([0-9]*\)"\{0,1\}$/\1/p' "$_aad_info" 2>/dev/null | head -n1)"
-  [ -n "$_aad_http" ] || _aad_http=5000
-  [ -n "$_aad_https" ] || _aad_https=5001
-  if curl -s --max-time 10 "http://$SYNO_HOSTNAME:$_aad_http/webapi/query.cgi?api=SYNO.API.Info&version=1&method=query&query=SYNO.API.Auth" 2>/dev/null | grep -q '"SYNO.API.Auth"'; then
-    SYNO_SCHEME=http
-    SYNO_PORT="$_aad_http"
+  if [ -n "$SYNO_SCHEME" ]; then
+    _aad_schemes="$SYNO_SCHEME"
+  elif [ "$SYNO_HOSTNAME" = localhost ]; then
+    _aad_schemes="http https"
   else
-    SYNO_SCHEME=https
-    SYNO_PORT="$_aad_https"
+    _aad_schemes=https
   fi
+  for _aad_scheme in $_aad_schemes; do
+    _aad_k=""
+    [ "$_aad_scheme" = https ] && [ "$SYNO_HOSTNAME" = localhost ] && _aad_k=-k
+    for _aad_port in ${SYNO_PORT:-$(_aad_ports "$_aad_scheme")}; do
+      # shellcheck disable=SC2086
+      if curl -s $_aad_k --max-time 10 "$_aad_scheme://$SYNO_HOSTNAME:$_aad_port/webapi/query.cgi?api=SYNO.API.Info&version=1&method=query&query=SYNO.API.Auth" 2>/dev/null | grep -q '"SYNO.API.Auth"'; then
+        SYNO_SCHEME="$_aad_scheme"
+        SYNO_PORT="$_aad_port"
+        return 0
+      fi
+    done
+  done
+  SYNO_SCHEME="$_aad_scheme"
+  [ -n "$SYNO_PORT" ] || SYNO_PORT="$(_aad_ports "$_aad_scheme" | head -n1)"
 }

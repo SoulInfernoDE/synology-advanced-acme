@@ -41,7 +41,7 @@ python3 -I tests/mock_server.py "$MOCK_PORT" >"$W/mock.log" 2>&1 &
 PIDS+=($!)
 
 export AACME_TARGET="$T" AACME_VAR="$W/var"
-export AACME_AUTH_CGI="$ROOT/tests/fake_authenticate.cgi" AACME_LOGIN_CGI=/bin/true
+export AACME_AUTH_CGI="$ROOT/tests/fake_authenticate.cgi"
 export AACME_GROUP_FILE="$W/group" AACME_SYNOINFO="$W/synoinfo.conf"
 export AACME_IONOS_API="http://127.0.0.1:${MOCK_PORT}/dns"
 export AACME_DOH_URL="http://127.0.0.1:${MOCK_PORT}/doh"

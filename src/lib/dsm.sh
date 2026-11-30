@@ -13,32 +13,81 @@ synoinfo_get() {
   sed -n "s/^$1=\"\{0,1\}\([^\"]*\)\"\{0,1\}\$/\1/p" "${AACME_SYNOINFO:-/etc/synoinfo.conf}" 2>/dev/null | head -n1
 }
 
+# dsm_ports http|https: the ports DSM may use, most reliable source first.
+# DSM keeps them in DSM.json (web server) and synow3.sc (firewall service list,
+# with "dms" for "dsm"); older versions had them in synoinfo.conf.
+dsm_ports() {
+  local json=.port key=admin_port section="" default=5000 name
+  if [ "$1" = https ]; then
+    json=.ssl.port key=secure_admin_port section=_https default=5001
+  fi
+  {
+    jq -r "$json // empty" "${AACME_DSM_JSON:-/usr/syno/etc/www/DSM.json}" 2>/dev/null
+    for name in dms dsm; do
+      sed -n "/^\[${name}${section}\]/,/^\[/s/^dst\.ports=\"\{0,1\}\([0-9]*\)\/tcp.*/\1/p" \
+        "${AACME_DSM_SC:-/usr/syno/etc/services.d/synow3.sc}" 2>/dev/null
+    done
+    synoinfo_get "$key"
+    echo
+    echo "$default"
+  } | grep -E '^[0-9]{1,5}$' | awk '!seen[$0]++'
+}
+
+# dsm_own_address HOST: print the address of HOST if it is this NAS. Names
+# count only when they resolve to one of its own addresses.
+dsm_own_address() {
+  local own addr
+  case "$1" in localhost | 127.* | ::1) printf '%s' "$1"; return 0 ;; esac
+  own="$("$(command -v ip 2>/dev/null || echo /sbin/ip)" -o addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1)"
+  for addr in "$1" $(getent ahosts "$1" 2>/dev/null | awk '{print $1}' | sort -u); do
+    if printf '%s\n' "$own" | grep -Fxq -- "$addr"; then
+      case "$addr" in *:*) addr="[$addr]" ;; esac
+      printf '%s' "$addr"
+      return 0
+    fi
+  done
+  return 1
+}
+
+dsm_answers() {
+  dsm_curl --max-time 10 "$1/webapi/query.cgi?api=SYNO.API.Info&version=1&method=query&query=SYNO.API.Auth" 2>/dev/null |
+    grep -q '"SYNO.API.Auth"'
+}
+
 # dsm_detect: sets DSM_SCHEME, DSM_HOST, DSM_PORT and DSM_INSECURE.
 # Prefers plain HTTP on localhost; falls back to HTTPS when DSM redirects HTTP.
+# Certificate checks are skipped only for this NAS itself, and passwords go to
+# other hosts only over HTTPS (unless the user chose HTTP).
 dsm_detect() {
-  local http_port https_port resp
+  local port addr local=1 schemes="http https" scheme
   DSM_HOST="$(setting dsm_host)"
   DSM_HOST="${DSM_HOST:-localhost}"
   DSM_SCHEME="$(setting dsm_scheme)"
   DSM_PORT="$(setting dsm_port)"
   DSM_INSECURE=""
-  if [ -n "$DSM_SCHEME" ] && [ -n "$DSM_PORT" ]; then
-    [ "$DSM_SCHEME" = "https" ] && [ "$DSM_HOST" = "localhost" ] && DSM_INSECURE=1
-    return 0
-  fi
-  http_port="$(synoinfo_get admin_port)"
-  https_port="$(synoinfo_get secure_admin_port)"
-  http_port="${http_port:-5000}"
-  https_port="${https_port:-5001}"
-  resp="$(curl -s --max-time 10 "http://${DSM_HOST}:${http_port}/webapi/query.cgi?api=SYNO.API.Info&version=1&method=query&query=SYNO.API.Auth" 2>/dev/null)"
-  if printf '%s' "$resp" | grep -q '"SYNO.API.Auth"'; then
-    DSM_SCHEME=http
-    DSM_PORT="$http_port"
+  if addr="$(dsm_own_address "$DSM_HOST")"; then
+    DSM_HOST="$addr"
   else
-    DSM_SCHEME=https
-    DSM_PORT="$https_port"
-    DSM_INSECURE=1
+    local=0
+    schemes=https
   fi
+  [ "$DSM_SCHEME" = https ] && [ "$local" = 1 ] && DSM_INSECURE=1
+  [ -n "$DSM_SCHEME" ] && [ -n "$DSM_PORT" ] && return 0
+  [ -n "$DSM_SCHEME" ] && schemes="$DSM_SCHEME"
+  for scheme in $schemes; do
+    DSM_INSECURE=""
+    [ "$scheme" = https ] && [ "$local" = 1 ] && DSM_INSECURE=1
+    for port in ${DSM_PORT:-$(dsm_ports "$scheme")}; do
+      if dsm_answers "${scheme}://${DSM_HOST}:${port}"; then
+        DSM_SCHEME="$scheme"
+        DSM_PORT="$port"
+        return 0
+      fi
+    done
+  done
+  # Nothing answered: report the most likely address.
+  DSM_SCHEME="$scheme"
+  DSM_PORT="${DSM_PORT:-$(dsm_ports "$scheme" | head -n1)}"
 }
 
 # DSM refuses user management (SYNO.Core.User*) in sessions opened from the
@@ -63,6 +112,17 @@ dsm_curl() {
   local opts=(-s --max-time 30)
   [ -n "$DSM_INSECURE" ] && opts+=(-k)
   curl "${opts[@]}" "$@"
+}
+
+# dsm_post URL [KEY=VALUE...]: POST with the form data (and the session's token)
+# on standard input, see curl_opt.
+dsm_post() {
+  local url="$1" a
+  shift
+  {
+    [ -n "${DSM_SYNOTOKEN:-}" ] && curl_opt header "X-SYNO-TOKEN: ${DSM_SYNOTOKEN}"
+    for a in "$@"; do curl_opt data-urlencode "$a"; done
+  } | dsm_curl -K - "$url"
 }
 
 dsm_base() { printf '%s://%s:%s' "$DSM_SCHEME" "$DSM_HOST" "$DSM_PORT"; }
@@ -97,19 +157,16 @@ dsm_login() {
   fi
   device_id="$(kv_get "$DSM_CONF" device_id)"
   device_name="$(setting dsm_device_name)"
-  local args=(--data-urlencode "api=SYNO.API.Auth" --data-urlencode "version=${ver}"
-    --data-urlencode "method=login" --data-urlencode "format=sid"
-    --data-urlencode "account=${user}" --data-urlencode "passwd=${pass}"
-    --data-urlencode "enable_syno_token=yes")
+  local args=("api=SYNO.API.Auth" "version=${ver}" "method=login" "format=sid"
+    "account=${user}" "passwd=${pass}" "enable_syno_token=yes")
   if [ -n "$otp" ] && [ -n "${DSM_NO_DEVICE:-}" ]; then
-    args+=(--data-urlencode "otp_code=${otp}")
+    args+=("otp_code=${otp}")
   elif [ -n "$otp" ]; then
-    args+=(--data-urlencode "enable_device_token=yes" --data-urlencode "device_name=${device_name}"
-      --data-urlencode "otp_code=${otp}")
+    args+=("enable_device_token=yes" "device_name=${device_name}" "otp_code=${otp}")
   elif [ -n "$device_id" ] && [ -z "${DSM_NO_DEVICE:-}" ]; then
-    args+=(--data-urlencode "device_name=${device_name}" --data-urlencode "device_id=${device_id}")
+    args+=("device_name=${device_name}" "device_id=${device_id}")
   fi
-  resp="$(dsm_curl "${args[@]}" "$(dsm_base)/webapi/${path}")"
+  resp="$(dsm_post "$(dsm_base)/webapi/${path}" "${args[@]}")"
   code="$(dsm_error_code "$resp")"
   if [ -n "$code" ]; then
     # A stale device token looks like "OTP required"; report it as such.
@@ -134,9 +191,8 @@ dsm_login() {
 
 dsm_logout() {
   [ -n "$DSM_SID" ] || return 0
-  dsm_curl --data-urlencode "api=SYNO.API.Auth" --data-urlencode "version=${DSM_AUTH_VER:-6}" \
-    --data-urlencode "method=logout" --data-urlencode "_sid=${DSM_SID}" \
-    "$(dsm_base)/webapi/${DSM_AUTH_PATH:-entry.cgi}" >/dev/null 2>&1
+  dsm_post "$(dsm_base)/webapi/${DSM_AUTH_PATH:-entry.cgi}" "api=SYNO.API.Auth" "version=${DSM_AUTH_VER:-6}" \
+    "method=logout" "_sid=${DSM_SID}" >/dev/null 2>&1
   DSM_SID=""
 }
 
@@ -144,13 +200,10 @@ dsm_logout() {
 # (version 1, or DSM_API_VERSION). Values of JSON-format APIs must be JSON
 # encoded by the caller.
 dsm_call() {
-  local api="$1" method="$2" hdr=() args=() a
+  local api="$1" method="$2"
   shift 2
-  [ -n "$DSM_SYNOTOKEN" ] && hdr=(-H "X-SYNO-TOKEN: ${DSM_SYNOTOKEN}")
-  for a in "$@"; do args+=(--data-urlencode "$a"); done
-  dsm_curl "${hdr[@]}" --data-urlencode "api=${api}" --data-urlencode "method=${method}" \
-    --data-urlencode "version=${DSM_API_VERSION:-1}" --data-urlencode "_sid=${DSM_SID}" "${args[@]}" \
-    "$(dsm_base)/webapi/entry.cgi"
+  dsm_post "$(dsm_base)/webapi/entry.cgi" "api=${api}" "method=${method}" \
+    "version=${DSM_API_VERSION:-1}" "_sid=${DSM_SID}" "$@"
 }
 
 dsm_ok() { printf '%s' "$1" | grep -q '^{.*"success" *: *true'; }
@@ -259,9 +312,8 @@ dsm_svc_fail() {
 dsm_reset_password() {
   local resp
   dsm_detect
-  resp="$(dsm_curl --data-urlencode "api=SYNO.API.Auth" --data-urlencode "version=6" --data-urlencode "method=reset" \
-    --data-urlencode "session=webui" --data-urlencode "account=$1" --data-urlencode "passwd=$2" \
-    --data-urlencode "new_passwd=$3" "$(dsm_base)/webapi/${DSM_AUTH_PATH:-entry.cgi}")"
+  resp="$(dsm_post "$(dsm_base)/webapi/${DSM_AUTH_PATH:-entry.cgi}" "api=SYNO.API.Auth" "version=6" "method=reset" \
+    "session=webui" "account=$1" "passwd=$2" "new_passwd=$3")"
   dsm_ok "$resp" && return 0
   DSM_ERR="reset_$(dsm_error_code "$resp")"
   return 1
