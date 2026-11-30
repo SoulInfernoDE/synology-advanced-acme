@@ -1,8 +1,8 @@
+<h1 align="center">Advanced ACME für Synology DSM</h1>
+
 <p align="center">
   <img src="assets/icon.svg" width="128" alt="Advanced-ACME-Logo">
 </p>
-
-<h1 align="center">Advanced ACME für Synology DSM</h1>
 
 [English version](README.md)
 
