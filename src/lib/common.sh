@@ -227,6 +227,25 @@ valid_dns_sleep() { [[ "$1" =~ ^[1-9][0-9]{1,3}$ ]] && [ "$1" -le 3600 ]; }
 # valid_alias_domain NAME: a domain for the DNS alias mode (no wildcard).
 valid_alias_domain() { [[ "$1" != \** ]] && valid_domain "$1"; }
 
+# urldecode VALUE: form field decoding for the CGI endpoints.
+urldecode() {
+  local s="${1//+/ }" out="" c
+  # Well-formed input in one go; the loop below is slow for long values.
+  if [[ ! "$s" =~ %($|.$|[^0-9A-Fa-f]|.[^0-9A-Fa-f]) ]]; then
+    s="${s//\\/\\\\}"
+    printf '%b' "${s//%/\\x}"
+    return 0
+  fi
+  [ "${#s}" -le 65536 ] || return 0
+  while [[ "$s" =~ ^([^%]*)%([0-9A-Fa-f]{2})(.*)$ ]]; do
+    out+="${BASH_REMATCH[1]}"
+    printf -v c "\\x${BASH_REMATCH[2]}"
+    out+="$c"
+    s="${BASH_REMATCH[3]}"
+  done
+  printf '%s' "${out}${s}"
+}
+
 valid_cert_id() {
   # acme.sh directory name: <domain> or <domain>_ecc. The other folders in
   # acme.sh's config home are no certificates ("ca" holds the account keys).

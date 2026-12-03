@@ -15,6 +15,7 @@ used |= set(re.findall(r'"((?:hint|link)\.[a-z0-9_]+)"', js))
 used |= set(re.findall(r'richText\("([a-z0-9_.]+)"', js))
 used |= set(re.findall(r'"(help\.link_[a-z0-9_]+)"', js))
 used = {k for k in used if not k.endswith((".", "_"))}
+used |= {f"peer.result_{x}" for x in ("unreachable", "partial")}
 
 # Keys built at runtime from fixed lists.
 providers = ["ionos", "letsencrypt", "zerossl", "custom"]
@@ -22,8 +23,8 @@ used |= {f"provider.{p}.{f}" for p in providers for f in ("name", "desc")}
 used |= {f"tab.{x}" for x in ("certs", "new", "settings", "expert", "help")}
 used |= {f"wiz.alias.status_{x}" for x in ("ok", "missing", "wrong", "unknown")}
 used |= {f"wiz.step.{x}" for x in ("connect", "provider", "account", "dns", "domains", "dsm", "summary")}
-used |= {f"job.step.{x}" for x in ("register", "issue", "deploy", "renew", "acme_update")}
-used |= {f"jobtype.{x}" for x in ("register", "issue", "renew", "deploy", "expert", "cron", "acme_update")}
+used |= {f"job.step.{x}" for x in ("register", "issue", "deploy", "renew", "acme_update", "peer_fetch")}
+used |= {f"jobtype.{x}" for x in ("register", "issue", "renew", "deploy", "expert", "cron", "acme_update", "peer_fetch")}
 used |= {f"help.{x}.{y}" for x in ("how", "ionos180", "updates", "dsm_gui", "security", "dsm_account", "dsm_task", "default", "uninstall", "dns01") for y in ("q", "a")}
 
 # Error codes the backend can return.
@@ -51,6 +52,15 @@ missing = sorted(k for k in used if k not in en)
 if missing:
     errors.append("missing in en.json: " + ", ".join(missing))
 
+# Draft feature "certificates from another NAS" (test build): English and
+# German only, the other languages show English. Translate before a release.
+DRAFT_KEYS = re.compile(r"^(peer\.|err\.peer_|activity\.peer_|job\.step\.peer_fetch$|jobtype\.peer_fetch$)")
+
+
+def draft_key(key, catalog):
+    return catalog != "de.json" and bool(DRAFT_KEYS.match(key))
+
+
 for cat in sorted((UI / "i18n").glob("*.json")):
     if cat.name == "en.json":
         continue
@@ -58,7 +68,7 @@ for cat in sorted((UI / "i18n").glob("*.json")):
     unknown = sorted(k for k in data if k not in en)
     if unknown:
         errors.append(f"unknown keys in {cat.name}: " + ", ".join(unknown))
-    untranslated = sorted(k for k in en if k not in data and not k.startswith("link."))
+    untranslated = sorted(k for k in en if k not in data and not k.startswith("link.") and not draft_key(k, cat.name))
     if untranslated:
         errors.append(f"untranslated in {cat.name}: " + ", ".join(untranslated))
     for k, v in data.items():

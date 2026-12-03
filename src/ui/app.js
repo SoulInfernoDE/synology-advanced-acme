@@ -525,8 +525,16 @@
 
     const dsmName = cert.has_meta ? (cert.dsm_desc || t("cert.dsm_default_name")) : cert.domain;
 
+    const peer = !!cert.peer_source;
     const actions = el("div", { class: "actions" },
-      button(t("cert.renew"), {
+      peer ? button(t("peer.fetch_now"), {
+        small: true,
+        onclick: async () => {
+          const r = await api("peer_fetch", { id: cert.peer_source });
+          if (!r.ok) return toast(errText(r.error), "error");
+          await runCertJob(r.job, result, ["peer_fetch"], cert);
+        }
+      }) : button(t("cert.renew"), {
         small: true,
         onclick: async () => {
           if (!confirm(t("cert.renew_confirm", { domain: cert.domain }))) return;
@@ -563,15 +571,16 @@
           names.length > 1 ? el("div", { class: "sub" }, names.slice(1).join(", ")) : null),
         el("span", { class: "pill " + st.cls }, st.text)),
       el("dl", { class: "facts" },
-        el("dt", null, t("cert.provider")), el("dd", null, t("provider." + prov + ".name")),
+        el("dt", null, t("cert.provider")),
+        el("dd", null, peer ? t("peer.from", { name: cert.peer_name || t("peer.unknown_source") }) : t("provider." + prov + ".name")),
         el("dt", null, t("cert.valid_until")), el("dd", null, cert.not_after ? fmtDay(cert.not_after) : cert.not_after_str || "–"),
-        el("dt", null, t("cert.next_renew")), el("dd", null, fmtDay(cert.next_renew)),
+        el("dt", null, t("cert.next_renew")), el("dd", null, peer ? t("peer.renewed_there") : fmtDay(cert.next_renew)),
         el("dt", null, t("cert.dsm_target")), el("dd", null, dsmName, " ", deploy),
         el("dt", null, t("cert.validation")),
-        el("dd", null, (cert.plugin || "–") + (cert.challenge_alias ? " · " + t("cert.alias", { alias: cert.challenge_alias }) : "") +
+        el("dd", null, (peer ? "–" : cert.plugin || "–") + (cert.challenge_alias ? " · " + t("cert.alias", { alias: cert.challenge_alias }) : "") +
           (cert.dns_sleep ? " · " + t("cert.dns_sleep", { seconds: cert.dns_sleep }) : "")),
         el("dt", null, t("cert.keytype")), el("dd", null, keyTypeLabel(cert.keylength))),
-      renewDueNotice(cert),
+      peer ? null : renewDueNotice(cert),
       actions,
       result);
   }
@@ -1520,6 +1529,7 @@
     }
     renderDsm();
     add(view, dsmBox);
+    add(view, peerPanel());
 
     // Renewal
     const days = input({ type: "number", min: "1", max: "120", value: s.settings.renew_before_days });
@@ -1607,6 +1617,120 @@
           logPre.textContent = r.ok ? (r.log || t("settings.log_empty")) : errText(r.error);
         }
       }, el("summary", null, t("settings.service_log")), logPre)));
+  }
+
+  // Settings panel (draft): take over certificates from another NAS with
+  // Advanced ACME, or let another NAS take over certificates from this one.
+  function peerPanel() {
+    const panel = el("section", { class: "panel" });
+    const jobBox = el("div");
+
+    async function fetchJob(id) {
+      const j = await api("peer_fetch", { id: id || "" });
+      if (!j.ok) return toast(errText(j.error), "error");
+      await trackJob(j.job, jobBox, { steps: ["peer_fetch"] });
+      render();
+    }
+
+    function sourceItem(s) {
+      return el("li", null,
+        el("strong", null, s.name), " · ", s.url.replace(/\/webman\/.*$/, ""), " · ",
+        s.last_fetch ? t("peer.last_fetch", { date: fmtDate(s.last_fetch) }) : t("peer.never"),
+        s.last_result && s.last_result !== "ok" ? [" ", el("span", { class: "pill warn" }, t("peer.result_" + s.last_result))] : null,
+        el("div", { class: "actions" },
+          button(t("peer.fetch_now"), { small: true, onclick: () => fetchJob(s.id) }),
+          button(t("peer.remove"), {
+            small: true,
+            kind: "danger",
+            onclick: async () => {
+              if (!confirm(t("peer.source_remove_confirm", { name: s.name }))) return;
+              const x = await api("peer_source_remove", { id: s.id });
+              toast(x.ok ? t("peer.removed") : errText(x.error), x.ok ? "" : "error");
+              render();
+            }
+          })));
+    }
+
+    function clientItem(c) {
+      return el("li", null,
+        el("strong", null, c.name), " · ", c.certs.map((id) => id.replace(/_ecc$/, "")).join(", "), " · ",
+        c.last_fetch ? t("peer.last_fetch", { date: fmtDate(c.last_fetch) }) : t("peer.never"),
+        el("div", { class: "actions" },
+          button(t("peer.remove"), {
+            small: true,
+            kind: "danger",
+            onclick: async () => {
+              if (!confirm(t("peer.client_remove_confirm", { name: c.name }))) return;
+              const x = await api("peer_client_remove", { id: c.id });
+              toast(x.ok ? t("peer.removed") : errText(x.error), x.ok ? "" : "error");
+              render();
+            }
+          })));
+    }
+
+    function pairForm() {
+      const address = input({ placeholder: "https://nas.example.com:5001" });
+      const code = input({ placeholder: "ABCD-EFGH-JKLM-NPQR", maxlength: "24" });
+      return el("div", { class: "form" },
+        field(t("peer.address"), address, t("peer.address_help")),
+        field(t("peer.code"), code, t("peer.code_help")),
+        el("div", { class: "actions" }, button(t("peer.connect"), {
+          kind: "primary",
+          onclick: async () => {
+            const r = await api("peer_pair", { address: address.value.trim(), code: code.value.trim() });
+            if (!r.ok) return toast(errText(r.error), "error");
+            toast(t("peer.paired", { name: r.name }));
+            await fetchJob(r.source);
+          }
+        })));
+    }
+
+    function grantForm(own) {
+      if (!own.length) return el("p", { class: "muted" }, t("peer.no_own_certs"));
+      const boxes = own.map((c) => {
+        const cb = el("input", { type: "checkbox", value: c.id });
+        return { cb: cb, row: el("label", { class: "check" }, cb, c.domain) };
+      });
+      const result = el("div");
+      return el("div", { class: "form" },
+        boxes.map((b) => b.row),
+        el("div", { class: "actions" }, button(t("peer.create_code"), {
+          kind: "primary",
+          onclick: async () => {
+            const ids = boxes.filter((b) => b.cb.checked).map((b) => b.cb.value);
+            if (!ids.length) return toast(t("peer.pick_certs"), "error");
+            const r = await api("peer_grant", { certs: ids.join(",") });
+            if (!r.ok) return toast(errText(r.error), "error");
+            fill(result, notice("info",
+              el("p", null, t("peer.code_intro", { date: fmtDate(r.expires) })),
+              el("dl", { class: "facts" },
+                el("dt", null, t("peer.code")), el("dd", { class: "mono" }, r.code),
+                el("dt", null, t("peer.address")), el("dd", { class: "mono" }, r.urls.join(" · ")))));
+          }
+        })),
+        result);
+    }
+
+    async function render() {
+      const [r, c] = await Promise.all([api("peer_status"), api("certs")]);
+      if (!r.ok) return fill(panel, el("h2", null, t("peer.title")), notice("error", errText(r.error)));
+      const own = (c.ok ? c.certs : []).filter((x) => !x.peer_source);
+      fill(panel,
+        el("h2", null, t("peer.title")),
+        notice("warn", t("peer.draft")),
+        el("p", { class: "muted" }, t("peer.intro")),
+        el("h3", null, t("peer.take_title")),
+        r.sources.length ? el("ul", { class: "plain" }, r.sources.map(sourceItem)) : null,
+        pairForm(),
+        el("h3", null, t("peer.give_title")),
+        r.clients.length ? el("ul", { class: "plain" }, r.clients.map(clientItem)) : null,
+        grantForm(own),
+        jobBox);
+    }
+
+    fill(panel, el("h2", null, t("peer.title")));
+    render();
+    return panel;
   }
 
   function experimentalNotice() {
