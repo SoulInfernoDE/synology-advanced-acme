@@ -97,6 +97,7 @@
   "hint.ca_processing": "Sertifika sağlayıcı siparişi kabul etti ancak yaklaşık 9 dakika sonra hâlâ sertifikayı düzenliyordu. Daha sonra yeniden isteyin; sağlayıcı genellikle birkaç dakika içinde bitirir.",
   "hint.rate_limit": "Sertifika sağlayıcısı istek sayısını sınırlıyor. Yeniden denemeden önce biraz bekleyin.",
   "hint.dns_verify": "Sağlayıcı DNS kaydını doğrulayamadı. Alan adının doğru yazıldığını ve seçilen DNS sağlayıcısı tarafından yönetildiğini kontrol edin. Bazen birkaç dakika sonra yeniden denemek yeterlidir.",
+  "hint.dns_timeout": "DNS kaydı zamanında internette görünür olmadı. API erişiminin, DNS sağlayıcınızda bu alan adını yöneten hesaba veya projeye ait olduğunu kontrol edin. Her şey doğruysa daha sonra yeniden deneyin: bazı sağlayıcıların değişiklikleri yayımlaması daha uzun sürer.",
   "hint.caa": "DNS'inizdeki bir CAA kaydı bu sertifika sağlayıcısına izin vermiyor. Sağlayıcıyı CAA kaydına ekleyin veya kaydı silin.",
   "hint.network": "NAS internetteki bir sunucuya ulaşamadı. NAS'ın internet bağlantısını ve DNS ayarlarını kontrol edin.",
   "hint.ca_rejected": "Sertifika sağlayıcısı isteği reddetti. Kesin neden aşağıdaki teknik ayrıntılarda yer alıyor.",

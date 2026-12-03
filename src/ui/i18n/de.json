@@ -93,6 +93,7 @@
   "hint.ca_processing": "Der Zertifikatsanbieter hat die Bestellung angenommen, war aber nach etwa 9 Minuten noch mit dem Ausstellen beschäftigt. Fordern Sie das Zertifikat später einfach erneut an; meist ist der Anbieter nach wenigen Minuten fertig.",
   "hint.rate_limit": "Der Zertifikatsanbieter begrenzt, wie viele Zertifikate angefordert werden dürfen. Bitte warten Sie eine Weile, bevor Sie es erneut versuchen.",
   "hint.dns_verify": "Der Anbieter konnte den DNS-Eintrag nicht bestätigen. Prüfen Sie, ob die Domain richtig geschrieben ist und vom gewählten DNS-Anbieter verwaltet wird. Manchmal hilft es, es nach einigen Minuten einfach noch einmal zu versuchen.",
+  "hint.dns_timeout": "Der DNS-Eintrag war nicht rechtzeitig im Internet sichtbar. Prüfen Sie, ob der API-Zugang zu dem Konto oder Projekt gehört, das diese Domain bei Ihrem DNS-Anbieter verwaltet. Stimmt alles, versuchen Sie es später noch einmal: Manche Anbieter brauchen länger, bis Änderungen veröffentlicht sind.",
   "hint.caa": "Ein CAA-Eintrag in Ihrem DNS erlaubt diesen Zertifikatsanbieter nicht. Ergänzen Sie den Anbieter im CAA-Eintrag oder entfernen Sie den Eintrag.",
   "hint.network": "Die NAS konnte einen Server im Internet nicht erreichen. Prüfen Sie die Internetverbindung und die DNS-Einstellungen der NAS.",
   "hint.ca_rejected": "Der Zertifikatsanbieter hat die Anfrage abgelehnt. Den genauen Grund finden Sie in den technischen Details unten.",

@@ -97,6 +97,7 @@
   "hint.ca_processing": "Il fornitore ha accettato l'ordine, ma dopo circa 9 minuti stava ancora emettendo il certificato. Richiedilo semplicemente di nuovo più tardi; di solito il fornitore termina in pochi minuti.",
   "hint.rate_limit": "Il fornitore di certificati limita il numero di richieste. Attendi un po' prima di riprovare.",
   "hint.dns_verify": "Il fornitore non ha potuto confermare la voce DNS. Verifica che il dominio sia scritto correttamente e gestito dal fornitore DNS scelto. A volte basta riprovare dopo qualche minuto.",
+  "hint.dns_timeout": "La voce DNS non è diventata visibile su Internet in tempo. Verifica che l'accesso API appartenga all'account o al progetto che gestisce questo dominio presso il tuo fornitore DNS. Se è tutto corretto, riprova più tardi: alcuni fornitori impiegano più tempo a pubblicare le modifiche.",
   "hint.caa": "Una voce CAA nel tuo DNS non consente questo fornitore di certificati. Aggiungi il fornitore alla voce CAA o rimuovi la voce.",
   "hint.network": "Il NAS non ha potuto raggiungere un server su Internet. Controlla la connessione Internet e le impostazioni DNS del NAS.",
   "hint.ca_rejected": "Il fornitore di certificati ha rifiutato la richiesta. I dettagli tecnici qui sotto indicano il motivo esatto.",

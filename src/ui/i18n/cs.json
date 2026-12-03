@@ -97,6 +97,7 @@
   "hint.ca_processing": "Poskytovatel objednávku přijal, ale ani po přibližně 9 minutách certifikát ještě nevystavil. Jednoduše o něj požádejte později znovu; obvykle je poskytovatel hotový během několika minut.",
   "hint.rate_limit": "Poskytovatel certifikátů omezuje počet žádostí. Chvíli počkejte, než to zkusíte znovu.",
   "hint.dns_verify": "Poskytovatel nemohl potvrdit záznam DNS. Zkontrolujte, zda je doména správně napsaná a spravuje ji zvolený poskytovatel DNS. Někdy pomůže to po několika minutách jednoduše zkusit znovu.",
+  "hint.dns_timeout": "Záznam DNS nebyl včas viditelný na internetu. Zkontrolujte, zda přístup k API patří k účtu nebo projektu, který tuto doménu u vašeho poskytovatele DNS spravuje. Pokud je vše v pořádku, zkuste to později znovu: některým poskytovatelům trvá zveřejnění změn déle.",
   "hint.caa": "Záznam CAA ve vašem DNS nepovoluje tohoto poskytovatele certifikátů. Přidejte poskytovatele do záznamu CAA, nebo záznam odstraňte.",
   "hint.network": "NAS se nemohl spojit se serverem na internetu. Zkontrolujte připojení k internetu a nastavení DNS na NAS.",
   "hint.ca_rejected": "Poskytovatel certifikátů žádost odmítl. Přesný důvod najdete v technických podrobnostech níže.",

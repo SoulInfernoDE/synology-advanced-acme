@@ -16,13 +16,13 @@ USERS = {"certbot": {"password": "s3cret pass&=", "otp": None},
          "viewer": {"password": "pw", "otp": None, "admin": False}}
 # Users created through SYNO.Core.User need 2-step verification when the
 # test switches this on (DSM policy "enforce 2-step verification").
-SETTINGS = {"otp_enforced": False, "password_must_change": False}
+SETTINGS = {"otp_enforced": False, "password_must_change": False, "drop_relogin": False}
 # Field order matters: DSM lists "desc" before "id", and the synology_dsm hook
 # parses the response with a regular expression that relies on it.
 STATE = {"certs": [{"desc": "", "id": "def01", "is_default": True, "renewable": False,
                     "subject": {"common_name": "synology"}, "valid_till": "Jan  1 00:00:00 2030 GMT",
                     "services": [{"display_name": "DSM Desktop Service"}]}],
-         "imports": [], "sessions": {}, "logins": [], "tasks": []}
+         "imports": [], "sessions": {}, "logins": [], "tasks": [], "logouts": {}}
 # Running triggered tasks by name (subprocess.Popen).
 RUNNING = {}
 # CNAME records answered by the DNS-over-HTTPS stand-in (/doh), name -> target.
@@ -71,7 +71,7 @@ class H(BaseHTTPRequestHandler):
         if path == "/_state":
             users = {n: {"admin": u.get("admin", True), "desc": u.get("desc", ""), "pwlen": len(u["password"])}
                      for n, u in USERS.items()}
-            return self.send(dict({k: v for k, v in STATE.items() if k != "sessions"}, users=users))
+            return self.send(dict({k: v for k, v in STATE.items() if k not in ("sessions", "logouts")}, users=users))
         if path == "/_syno":
             return self.syno_exec()
         if path == "/doh":
@@ -84,7 +84,7 @@ class H(BaseHTTPRequestHandler):
             return self.send({"Status": 0, "Answer": [{"name": name + ".", "type": 5, "data": target + "."}]})
         if path == "/_set":
             q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(self.path).query))
-            for key in ("otp_enforced", "password_must_change"):
+            for key in ("otp_enforced", "password_must_change", "drop_relogin"):
                 if key in q:
                     SETTINGS[key] = q[key] == "1"
             if "adduser" in q:
@@ -136,6 +136,11 @@ class H(BaseHTTPRequestHandler):
                     return self.send({"error": {"code": 404}, "success": False})
                 else:
                     return self.send({"error": {"code": 403}, "success": False})
+            # Like DSM now and then (drop_relogin=1): a session opened right after
+            # the same account signed out is dropped (error 119 on the next call).
+            if SETTINGS["drop_relogin"] and time.time() - STATE["logouts"].get(p["account"], 0) < 1.2:
+                STATE["sessions"].pop(out["sid"], None)
+                return self.send({"data": out, "success": True})
             STATE["sessions"][out["sid"]] = p["account"]
             return self.send({"data": out, "success": True})
         if api == "SYNO.API.Auth" and method == "reset":
@@ -146,6 +151,9 @@ class H(BaseHTTPRequestHandler):
             u["must_change"] = False
             return self.send({"data": {"tid": "t1"}, "success": True})
         if api == "SYNO.API.Auth" and method == "logout":
+            gone = STATE["sessions"].pop(p.get("_sid"), None)
+            if gone:
+                STATE["logouts"][gone] = time.time()
             return self.send({"success": True})
         user = STATE["sessions"].get(p.get("_sid"))
         if not user:

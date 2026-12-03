@@ -277,6 +277,7 @@
     [/stopped retrying after reaching the retry limit/i, "hint.ca_processing"],
     [/rateLimited|too many/i, "hint.rate_limit"],
     [/Invalid status|Verify error|Incorrect TXT record|NXDOMAIN/i, "hint.dns_verify"],
+    [/Timed out waiting for DNS/i, "hint.dns_timeout"],
     [/caa|CAA record/i, "hint.caa"],
     [/Could not get nonce|Can not init api|Couldn't resolve host|timed out|timeout/i, "hint.network"],
     [/unauthorized|forbidden|rejectedIdentifier/i, "hint.ca_rejected"],
@@ -288,8 +289,11 @@
     for (const [re, key] of LOG_HINTS) {
       if (re.test(log) && !out.includes(key)) out.push(key);
     }
+    // acme.sh's "Timed out waiting for DNS." also matches the network hint,
+    // but the NAS reached the internet: the entry was just not visible yet.
+    const own = out.includes("hint.dns_timeout") ? out.filter((k) => k !== "hint.network") : out;
     // A specific reason makes the generic "provider rejected" hint redundant.
-    return out.length > 1 ? out.filter((k) => k !== "hint.ca_rejected") : out;
+    return own.length > 1 ? own.filter((k) => k !== "hint.ca_rejected") : own;
   }
 
   // Poll a background job and render its progress into `box`.

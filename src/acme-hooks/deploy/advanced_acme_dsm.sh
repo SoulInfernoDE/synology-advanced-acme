@@ -85,11 +85,27 @@ advanced_acme_dsm_deploy() {
     return 1
   fi
 
+  # The same pause Advanced ACME keeps between a sign-out and the next sign-in
+  # of an account: DSM sometimes drops such a session (error 119).
+  _aad_logouts="$_aad_var/dsm_logouts"
+  _aad_who="$(printf '%s' "$SYNO_USERNAME" | md5sum | cut -c1-16)"
+  _aad_last="$(_aad_kv "$_aad_logouts" "$_aad_who")"
+  _aad_gap="${AACME_DSM_LOGOUT_GAP:-3}"
+  case "$_aad_last" in
+    '' | *[!0-9]*) ;;
+    *)
+      _aad_wait=$((_aad_gap - ($(date +%s) - _aad_last)))
+      [ "$_aad_wait" -gt 0 ] && [ "$_aad_wait" -le "$_aad_gap" ] && sleep "$_aad_wait"
+      ;;
+  esac
+
   if synology_dsm_deploy "$@"; then
     _aad_rc=0
   else
     _aad_rc=1
   fi
+  # synology_dsm signs out at the end.
+  _aad_kvset "$_aad_logouts" "$_aad_who" "$(date +%s)"
 
   # Keep the DSM account only in the secrets file, not in the domain config.
   _aad_forget SYNO_USERNAME SYNO_PASSWORD SYNO_DEVICE_ID

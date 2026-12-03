@@ -93,6 +93,7 @@
   "hint.ca_processing": "The certificate provider accepted the order but was still issuing the certificate after about 9 minutes. Simply request it again later; the provider usually finishes within a few minutes.",
   "hint.rate_limit": "The certificate provider limits how many certificates can be requested. Please wait a while before trying again.",
   "hint.dns_verify": "The provider could not confirm the DNS entry. Check that the domain is spelled correctly and is managed by the selected DNS provider. Sometimes it helps to simply try again after a few minutes.",
+  "hint.dns_timeout": "The DNS entry was not visible on the internet in time. Check that the API access belongs to the account or project that manages this domain at your DNS provider. If everything is right, try again later: some providers need longer to publish changes.",
   "hint.caa": "A CAA entry in your DNS does not allow this certificate provider. Add the provider to the CAA entry or remove the entry.",
   "hint.network": "The NAS could not reach a server on the internet. Check the internet connection and the DNS settings of the NAS.",
   "hint.ca_rejected": "The certificate provider rejected the request. The technical details below contain the exact reason.",

@@ -97,6 +97,7 @@
   "hint.ca_processing": "Leverandøren tok imot bestillingen, men holdt fortsatt på å utstede sertifikatet etter omtrent 9 minutter. Be bare om det på nytt senere; vanligvis er leverandøren ferdig i løpet av noen minutter.",
   "hint.rate_limit": "Sertifikatleverandøren begrenser antall forespørsler. Vent litt før du prøver igjen.",
   "hint.dns_verify": "Leverandøren kunne ikke bekrefte DNS-oppføringen. Kontroller at domenet er stavet riktig og administreres av den valgte DNS-leverandøren. Noen ganger hjelper det å prøve igjen etter noen minutter.",
+  "hint.dns_timeout": "DNS-oppføringen ble ikke synlig på internett i tide. Kontroller at API-tilgangen hører til kontoen eller prosjektet som administrerer dette domenet hos DNS-leverandøren din. Hvis alt stemmer, prøv igjen senere: Noen leverandører bruker lengre tid på å publisere endringer.",
   "hint.caa": "En CAA-oppføring i DNS-en din tillater ikke denne sertifikatleverandøren. Legg til leverandøren i CAA-oppføringen, eller fjern oppføringen.",
   "hint.network": "NAS-en kunne ikke nå en server på internett. Kontroller internettforbindelsen og DNS-innstillingene til NAS-en.",
   "hint.ca_rejected": "Sertifikatleverandøren avviste forespørselen. Den nøyaktige årsaken står i de tekniske detaljene nedenfor.",

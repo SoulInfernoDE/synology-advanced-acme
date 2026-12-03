@@ -305,13 +305,27 @@ acme_conf_get() {
 
 # --- Locking -----------------------------------------------------------------
 
-# lock_acquire TIMEOUT_SECONDS: mkdir-based lock, stale locks are taken over.
+# lock_acquire TIMEOUT_SECONDS: one job at a time. With flock the kernel
+# releases the lock when its holder ends, so no lock is ever left behind.
+# Without flock: an mkdir lock whose stale copy only one process takes over.
 lock_acquire() {
   local timeout="${1:-1800}" waited=0 pid
+  if [ -z "${AACME_NO_FLOCK:-}" ] && command -v flock >/dev/null 2>&1; then
+    exec {AACME_LOCK_FD}>>"${AACME_LOCK}.flock" || return 1
+    flock -w "$timeout" "$AACME_LOCK_FD" && return 0
+    exec {AACME_LOCK_FD}>&-
+    AACME_LOCK_FD=""
+    return 1
+  fi
   while ! mkdir "$AACME_LOCK" 2>/dev/null; do
     pid="$(cat "${AACME_LOCK}/pid" 2>/dev/null)"
-    if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
-      rm -rf "$AACME_LOCK"
+    # A takeover guard left by a process that ended inside it.
+    find "${AACME_LOCK}.takeover" -maxdepth 0 -mmin +1 -exec rmdir {} \; 2>/dev/null
+    if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null && mkdir "${AACME_LOCK}.takeover" 2>/dev/null; then
+      # Remove the lock only if it still belongs to the ended holder: another
+      # process may have taken it over and set it up anew in the meantime.
+      [ "$(cat "${AACME_LOCK}/pid" 2>/dev/null)" = "$pid" ] && rm -rf "$AACME_LOCK"
+      rmdir "${AACME_LOCK}.takeover"
       continue
     fi
     if [ "$waited" -ge "$timeout" ]; then
@@ -325,12 +339,24 @@ lock_acquire() {
 }
 
 lock_release() {
+  if [ -n "${AACME_LOCK_FD:-}" ]; then
+    flock -u "$AACME_LOCK_FD"
+    exec {AACME_LOCK_FD}>&-
+    AACME_LOCK_FD=""
+    return 0
+  fi
   [ "$(cat "${AACME_LOCK}/pid" 2>/dev/null)" = "$$" ] && rm -rf "$AACME_LOCK"
   return 0
 }
 
 lock_busy() {
   local pid
+  if [ -z "${AACME_NO_FLOCK:-}" ] && command -v flock >/dev/null 2>&1; then
+    [ -e "${AACME_LOCK}.flock" ] || return 1
+    # Busy while nobody else gets the lock right now.
+    (flock -n 9) 9>>"${AACME_LOCK}.flock" && return 1
+    return 0
+  fi
   [ -d "$AACME_LOCK" ] || return 1
   pid="$(cat "${AACME_LOCK}/pid" 2>/dev/null)"
   [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null

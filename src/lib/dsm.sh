@@ -4,6 +4,11 @@
 # synology_dsm deploy hook through our advanced_acme_dsm wrapper.
 
 DSM_CONF="${AACME_SECRETS}/dsm.conf"
+# Last sign-out per account: DSM sometimes drops a session that the same
+# account opened right after signing out (error 119 on the next call).
+DSM_LOGOUTS="${AACME_VAR}/dsm_logouts"
+# Whole seconds, so 3 means at least 2 seconds.
+DSM_LOGOUT_GAP="${AACME_DSM_LOGOUT_GAP:-3}"
 
 # Service account the wizard creates in DSM. The description marks it as ours.
 SVC_NAME="advanced-acme"
@@ -145,6 +150,7 @@ dsm_login() {
   DSM_SID=""
   DSM_SYNOTOKEN=""
   DSM_ERR=""
+  DSM_USER=""
   DSM_NEW_DEVICE_ID=""
   dsm_detect
   [ -n "${DSM_LAN:-}" ] && dsm_use_lan
@@ -155,6 +161,7 @@ dsm_login() {
     DSM_ERR="unreachable"
     return 1
   fi
+  dsm_logout_gap "$user"
   device_id="$(kv_get "$DSM_CONF" device_id)"
   device_name="$(setting dsm_device_name)"
   local args=("api=SYNO.API.Auth" "version=${ver}" "method=login" "format=sid"
@@ -186,6 +193,7 @@ dsm_login() {
   fi
   DSM_AUTH_PATH="$path"
   DSM_AUTH_VER="$ver"
+  DSM_USER="$user"
   return 0
 }
 
@@ -193,7 +201,20 @@ dsm_logout() {
   [ -n "$DSM_SID" ] || return 0
   dsm_post "$(dsm_base)/webapi/${DSM_AUTH_PATH:-entry.cgi}" "api=SYNO.API.Auth" "version=${DSM_AUTH_VER:-6}" \
     "method=logout" "_sid=${DSM_SID}" >/dev/null 2>&1
+  [ -n "${DSM_USER:-}" ] && kv_set "$DSM_LOGOUTS" "$(printf '%s' "$DSM_USER" | md5sum | cut -c1-16)" "$(date +%s)"
   DSM_SID=""
+}
+
+# dsm_logout_gap USER: wait until the last sign-out of USER is DSM_LOGOUT_GAP
+# seconds ago (also across processes, e.g. two requests of the interface).
+# Retrying the sign-in instead is no option: a 2-step code works only once.
+dsm_logout_gap() {
+  local last now
+  last="$(kv_get "$DSM_LOGOUTS" "$(printf '%s' "$1" | md5sum | cut -c1-16)")"
+  [[ "$last" =~ ^[0-9]+$ ]] || return 0
+  now="$(date +%s)"
+  [ $((now - last)) -lt "$DSM_LOGOUT_GAP" ] && [ "$now" -ge "$last" ] && sleep $((DSM_LOGOUT_GAP - (now - last)))
+  return 0
 }
 
 # dsm_call API METHOD [KEY=VALUE...]: Web API call in the current session

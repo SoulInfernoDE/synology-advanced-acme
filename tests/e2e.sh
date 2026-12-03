@@ -574,6 +574,16 @@ rm -f "$V/dsm-task/queue/bad.example.test.req"
 r="$(cgi action=dsm_create_task "user=certbot" "pass=s3cret pass&=")"
 pid2="$(task_pid)"
 check "task set up again: old instance ended, new one running, still one task" '[ "$(jq -r .ok <<<"$r")" = true ] && [ -n "$pid2" ] && [ "$pid2" != "$pid1" ] && ! running "$pid1" && running "$pid2" && [ "$(event_tasks)" = 1 ]' "$r pid1=$pid1 pid2=$pid2"
+# DSM drops a session that the same account opens right after signing out
+# (the mock does so within 1.2 s when told to, error 119): without the pause
+# this fails.
+curl -s "http://127.0.0.1:${MOCK_PORT}/_set?drop_relogin=1" >/dev/null
+r="$(AACME_DSM_LOGOUT_GAP=0 cgi action=dsm_create_task "user=certbot" "pass=s3cret pass&=")"
+check "sign-in right after the sign-out runs into error 119 without the pause" '[ "$(jq -r .error <<<"$r")" = dsm_task_confirm ] && [ "$(jq -r .code <<<"$r")" = 119 ]' "$r"
+r="$(cgi action=dsm_create_task "user=certbot" "pass=s3cret pass&=")"
+pid2="$(task_pid)"
+check "with the pause after the last sign-out the same account signs in again" '[ "$(jq -r .ok <<<"$r")" = true ] && running "$pid2" && [ "$(event_tasks)" = 1 ] && grep -qE "^[0-9a-f]{16}=[0-9]+$" "$V/dsm_logouts" && ! grep -q certbot "$V/dsm_logouts"' "$r $(cat "$V/dsm_logouts" 2>/dev/null)"
+curl -s "http://127.0.0.1:${MOCK_PORT}/_set?drop_relogin=0" >/dev/null
 r="$(cgi action=dsm_task_remove)"
 for _ in $(seq 1 20); do [ "$(event_tasks)" = 0 ] && break; sleep 1; done
 sleep 2
@@ -590,9 +600,47 @@ mkdir "$W/pkgdir"
 r="$(cgi action=status)"
 check "task deletes itself when the package stays uninstalled, no longer set up" '[ "$(event_tasks)" = 0 ] && ! running "$pid3" && [ "$(jq -r .dsm.mode <<<"$r")" = none ] && [ ! -f "$V/dsm-task/task.conf" ] && [ "$(grep -c "\"dsm_task_removed\"" "$V/logs/activity.log")" = 2 ]' "tasks=$(event_tasks) $(ps -o pid,stat,args -p "$pid3" 2>/dev/null | tail -n +2) $r"
 r="$(cgi action=activity)"
-check "activity log lists the steps in order" '[ "$(jq -r "[.events[].e] | map(select(startswith(\"dsm_task\"))) | join(\",\")" <<<"$r")" = "dsm_task_created,dsm_task_installed,dsm_task_installed,dsm_task_updated,dsm_task_remove_requested,dsm_task_removed,dsm_task_created,dsm_task_removed" ]' "$r"
+check "activity log lists the steps in order" '[ "$(jq -r "[.events[].e] | map(select(startswith(\"dsm_task\"))) | join(\",\")" <<<"$r")" = "dsm_task_created,dsm_task_installed,dsm_task_installed,dsm_task_updated,dsm_task_updated,dsm_task_remove_requested,dsm_task_removed,dsm_task_created,dsm_task_removed" ]' "$r"
 curl -s "http://127.0.0.1:${MOCK_PORT}/_set?otp_enforced=0" >/dev/null
 cgi action=dsm_check "user=certbot" "pass=s3cret pass&=" >/dev/null
+
+echo "== Job lock"
+# Each holder writes "+" when it gets the lock and "-" before it lets go:
+# with one holder at a time the lines alternate. Wait for these jobs only (a
+# plain "wait" would also wait for Pebble and the mock).
+# SLOW_KILL widens the window between "holder ended?" and the takeover.
+lockrun() {
+  bash -c '[ -n "${SLOW_KILL:-}" ] && kill() { sleep 0.3; command kill "$@"; }
+    . "$AACME_TARGET/lib/all.sh"; lock_acquire 60 || { echo "x" >>"$1"; exit 1; }
+    echo "+" >>"$1"; sleep 0.2; echo "-" >>"$1"; lock_release' _ "$1"
+}
+alternates() { [ "$(tr -d '\n' <"$1")" = "$(printf '+-%.0s' $(seq 1 "$2"))" ]; }
+dead_pid() { bash -c 'exit 0' & local p=$!; wait "$p"; echo "$p"; }
+out="$W/lock-flock.txt"; : >"$out"
+pids=(); for _ in $(seq 1 12); do lockrun "$out" & pids+=($!); done; wait "${pids[@]}"
+check "flock: twelve simultaneous jobs run one after another" 'alternates "$out" 12' "$(tr -d '\n' <"$out")"
+# A killed job whose child (here: sleep, in real life acme.sh) still runs
+# keeps the lock until the child ends; nothing is left behind afterwards.
+bash -c '. "$AACME_TARGET/lib/all.sh"; lock_acquire 5; sleep 3 & wait' &
+holder=$!
+sleep 1
+r="$(cgi action=status)"
+check "status reports busy while a job holds the lock" '[ "$(jq -r .busy <<<"$r")" = true ]' "$r"
+kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
+r1="$(cgi action=status)"
+sleep 3
+r2="$(cgi action=status)"
+check "killed job: lock held while its child runs, free once it ended" '[ "$(jq -r .busy <<<"$r1")" = true ] && [ "$(jq -r .busy <<<"$r2")" = false ]' "$r1 $r2"
+# Without flock: a stale lock of an ended job, taken over by several waiting
+# jobs at once, still goes to one of them only (0.1.15 gave it to two now and then).
+out="$W/lock-mkdir.txt"; : >"$out"
+for _ in 1 2 3; do
+  mkdir -p "$V/lock" && dead_pid >"$V/lock/pid"
+  pids=(); for _ in $(seq 1 6); do AACME_NO_FLOCK=1 SLOW_KILL=1 lockrun "$out" & pids+=($!); done; wait "${pids[@]}"
+done
+check "without flock: stale lock taken over by one job at a time (3 rounds of 6)" 'alternates "$out" 18 && [ ! -e "$V/lock" ] && [ ! -e "$V/lock.takeover" ]' "$(tr -d '\n' <"$out")"
+r="$(AACME_NO_FLOCK=1 cgi action=status)"
+check "without flock: status not busy after the last job" '[ "$(jq -r .busy <<<"$r")" = false ]' "$r"
 
 echo "== Interrupted job"
 jid="$(bash -c '. "$AACME_TARGET/lib/all.sh"; job_prepare issue reap.example.test')"

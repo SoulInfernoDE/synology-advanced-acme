@@ -97,6 +97,7 @@
   "hint.ca_processing": "Udbyderen modtog bestillingen, men var stadig ved at udstede certifikatet efter cirka 9 minutter. Anmod blot om det igen senere; som regel er udbyderen færdig inden for få minutter.",
   "hint.rate_limit": "Certifikatudbyderen begrænser antallet af anmodninger. Vent lidt, før du prøver igen.",
   "hint.dns_verify": "Udbyderen kunne ikke bekræfte DNS-posten. Kontrollér, at domænet er stavet korrekt og administreres af den valgte DNS-udbyder. Nogle gange hjælper det blot at prøve igen efter et par minutter.",
+  "hint.dns_timeout": "DNS-posten var ikke synlig på internettet i tide. Kontrollér, at API-adgangen hører til den konto eller det projekt, der administrerer dette domæne hos din DNS-udbyder. Hvis alt er i orden, så prøv igen senere: Nogle udbydere er længere tid om at offentliggøre ændringer.",
   "hint.caa": "En CAA-post i din DNS tillader ikke denne certifikatudbyder. Tilføj udbyderen til CAA-posten, eller fjern posten.",
   "hint.network": "NAS'en kunne ikke nå en server på internettet. Kontrollér internetforbindelsen og NAS'ens DNS-indstillinger.",
   "hint.ca_rejected": "Certifikatudbyderen afviste anmodningen. Den præcise årsag står i de tekniske detaljer nedenfor.",

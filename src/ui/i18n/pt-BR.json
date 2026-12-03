@@ -97,6 +97,7 @@
   "hint.ca_processing": "O provedor aceitou o pedido, mas após cerca de 9 minutos ainda estava emitindo o certificado. Basta solicitá-lo novamente mais tarde; normalmente o provedor termina em poucos minutos.",
   "hint.rate_limit": "O provedor de certificados limita a quantidade de solicitações. Aguarde um pouco antes de tentar novamente.",
   "hint.dns_verify": "O provedor não conseguiu confirmar a entrada DNS. Verifique se o domínio está escrito corretamente e é gerenciado pelo provedor de DNS escolhido. Às vezes basta tentar novamente depois de alguns minutos.",
+  "hint.dns_timeout": "A entrada DNS não ficou visível na internet a tempo. Verifique se o acesso à API pertence à conta ou ao projeto que gerencia este domínio no seu provedor de DNS. Se estiver tudo certo, tente novamente mais tarde: alguns provedores demoram mais para publicar as alterações.",
   "hint.caa": "Uma entrada CAA no seu DNS não permite este provedor de certificados. Adicione o provedor à entrada CAA ou remova a entrada.",
   "hint.network": "O NAS não conseguiu acessar um servidor na internet. Verifique a conexão com a internet e as configurações de DNS do NAS.",
   "hint.ca_rejected": "O provedor de certificados recusou a solicitação. Os detalhes técnicos abaixo mostram o motivo exato.",
