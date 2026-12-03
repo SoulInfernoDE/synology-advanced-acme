@@ -24,6 +24,7 @@ Since 10 March 2026, IONOS issues SSL certificates with a technical validity of 
 - **acme.sh updates (optional, experimental)**: newer official acme.sh releases can be installed from *Settings*, manually or automatically. Only releases signed by the author of acme.sh are installed. The bundled version stays in place, and you can return to it with one click. Advanced ACME is tested with the bundled version only.
 - **All 20 DSM languages**: English, German, French, Italian, Spanish, Dutch, Polish, Portuguese, Russian, Swedish, Danish, Norwegian, Czech, Turkish, Hungarian, Thai, Japanese, Korean, Simplified and Traditional Chinese. The app follows the DSM language, or the browser language outside DSM.
 - **Light or dark**: follows the light or dark mode of the operating system by default; under *Settings > Appearance* always light like DSM or always the own dark design (DSM 7 has no dark mode of its own).
+- **Draft, test builds only: certificates from another NAS.** A second NAS with Advanced ACME takes over certificates from the first one and installs them in its own DSM, without credentials of the other NAS. See [the draft](docs/peer-import.md).
 
 | Assistant: provider | Assistant: IONOS account | Expert mode |
 |---|---|---|

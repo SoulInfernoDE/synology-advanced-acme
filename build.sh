@@ -61,7 +61,7 @@ cp LICENSE "$T/LICENSE"
 
 find "$T" -type d -exec chmod 755 {} +
 find "$T" -type f -exec chmod 644 {} +
-chmod 755 "$T/bin/advanced-acme" "$T/ui/api.cgi" "$T/acme.sh/acme.sh"
+chmod 755 "$T/bin/advanced-acme" "$T/ui/api.cgi" "$T/ui/peer.cgi" "$T/acme.sh/acme.sh"
 chmod 755 "$T"/acme.sh/dnsapi/*.sh "$T"/acme.sh/deploy/*.sh "$T"/acme.sh/notify/*.sh
 
 if [ "${1:-}" = "--stage" ]; then

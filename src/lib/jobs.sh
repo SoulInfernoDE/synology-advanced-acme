@@ -71,6 +71,7 @@ job_run() {
     deploy) job_deploy "$@" ;;
     expert) job_expert "$@" ;;
     cron) job_cron "$@" ;;
+    peer_fetch) job_peer_fetch "$@" ;;
     acme_update) job_acme_update "$@" ;;
     *) echo "unknown job type"; false ;;
   esac
@@ -270,6 +271,10 @@ job_cron() {
   acme --cron
   rc=$?
   log_due_certs "$started"
+  # Certificates taken over from another NAS: fetch renewals there.
+  if [ -n "$(peer_source_ids)" ]; then
+    job_peer_fetch || notify_admins renew_failed
+  fi
   date +%s >"${AACME_VAR}/last_cron"
   echo "$rc" >"${AACME_VAR}/last_cron_rc"
   if [ "$rc" = 0 ]; then

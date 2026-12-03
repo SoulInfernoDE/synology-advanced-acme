@@ -58,24 +58,6 @@ is_admin() {
 
 # --- Request parsing ----------------------------------------------------------
 
-urldecode() {
-  local s="${1//+/ }" out="" c
-  # Well-formed input in one go; the loop below is slow for long values.
-  if [[ ! "$s" =~ %($|.$|[^0-9A-Fa-f]|.[^0-9A-Fa-f]) ]]; then
-    s="${s//\\/\\\\}"
-    printf '%b' "${s//%/\\x}"
-    return 0
-  fi
-  [ "${#s}" -le 65536 ] || return 0
-  while [[ "$s" =~ ^([^%]*)%([0-9A-Fa-f]{2})(.*)$ ]]; do
-    out+="${BASH_REMATCH[1]}"
-    printf -v c "\\x${BASH_REMATCH[2]}"
-    out+="$c"
-    s="${BASH_REMATCH[3]}"
-  done
-  printf '%s' "${out}${s}"
-}
-
 declare -A P
 parse_body() {
   local body="" pair key val
@@ -177,6 +159,8 @@ act_register() {
 act_cert_job() {
   local type="$1" id
   cert_exists "$(p id)" || fail cert_not_found
+  # Taken over from another NAS: renewed there, fetched with "peer_fetch".
+  [ "$type" = renew ] && [ -n "$(kv_get "$(meta_file "$(p id | sed 's/_ecc$//')")" peer_source)" ] && fail peer_renew
   [ -n "$(p otp)" ] && export AACME_DSM_OTP="$(p otp)"
   id="$(job_spawn "$type" "$(p id)" -- "$(p id)")"
   respond "{\"ok\":true,\"job\":$(json_str "$id")}"
@@ -257,5 +241,20 @@ case "$(p action)" in
     ;;
   acme_revert) respond "$(cmd_acme_revert)" ;;
   service_log) act_service_log ;;
+  peer_status) respond "$(cmd_peer_status)" ;;
+  peer_grant)
+    IFS=',' read -r -a ids <<<"$(p certs)"
+    respond "$(cmd_peer_grant "${ids[@]}")"
+    ;;
+  peer_client_remove) respond "$(cmd_peer_client_remove "$(p id)")" ;;
+  peer_pair)
+    single_line "$(p address)" && [ "${#P[address]}" -le 200 ] || fail peer_address
+    respond "$(cmd_peer_pair "$(p address)" "$(p code)")"
+    ;;
+  peer_source_remove) respond "$(cmd_peer_source_remove "$(p id)")" ;;
+  peer_fetch)
+    [ -z "$(p id)" ] || valid_peer_id "$(p id)" || fail peer_not_found
+    respond "{\"ok\":true,\"job\":$(json_str "$(job_spawn peer_fetch "$(p id)" -- "$(p id)")")}"
+    ;;
   *) fail unknown_action ;;
 esac
