@@ -1,8 +1,8 @@
 // Color scheme of the web interface, applied before the page is drawn.
 //
 // Preference (per browser, setting "Appearance"): "light", "dark" or "auto"
-// (follows the light or dark mode of the operating system). DSM 7 has no dark
-// theme, so inside a DSM window the default is light; outside DSM it is auto.
+// (follows the light or dark mode of the operating system, the default; DSM 7
+// has no dark theme, so with a light system the window matches DSM).
 (function () {
   "use strict";
 
@@ -10,7 +10,7 @@
   const media = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
 
   function defaultPref() {
-    return window.parent !== window ? "light" : "auto";
+    return "auto";
   }
 
   function get() {
