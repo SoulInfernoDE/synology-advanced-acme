@@ -277,6 +277,7 @@
     [/stopped retrying after reaching the retry limit/i, "hint.ca_processing"],
     [/rateLimited|too many/i, "hint.rate_limit"],
     [/Invalid status|Verify error|Incorrect TXT record|NXDOMAIN/i, "hint.dns_verify"],
+    [/No DOH/, "hint.doh_blocked"],
     [/Timed out waiting for DNS/i, "hint.dns_timeout"],
     [/caa|CAA record/i, "hint.caa"],
     [/Could not get nonce|Can not init api|Couldn't resolve host|timed out|timeout/i, "hint.network"],
@@ -291,7 +292,10 @@
     }
     // acme.sh's "Timed out waiting for DNS." also matches the network hint,
     // but the NAS reached the internet: the entry was just not visible yet.
-    const own = out.includes("hint.dns_timeout") ? out.filter((k) => k !== "hint.network") : out;
+    let own = out.includes("hint.dns_timeout") ? out.filter((k) => k !== "hint.network") : out;
+    // No DNS-over-HTTPS service reachable: the public DNS check could never
+    // succeed, so the timeout and network hints only distract from the cause.
+    if (own.includes("hint.doh_blocked")) own = own.filter((k) => k !== "hint.dns_timeout" && k !== "hint.network");
     // A specific reason makes the generic "provider rejected" hint redundant.
     return own.length > 1 ? own.filter((k) => k !== "hint.ca_rejected") : own;
   }
@@ -350,6 +354,11 @@
           const s = li.getAttribute("data-step");
           li.className = failed.has(s) ? "failed" : (s === current && r.state !== "done") ? "active" :
             seen.includes(s) ? "done" : "";
+        }
+        // acme.sh keeps trying for up to 20 minutes when no DNS-over-HTTPS
+        // service is reachable: say why right away instead of at the end.
+        if (r.state !== "done" && !hintBox.firstChild && /No DOH/.test(visible)) {
+          fill(hintBox, notice("warn", t("hint.doh_blocked")));
         }
         if (r.state === "waiting") {
           fill(status, el("span", { class: "spinner" }), t("job.waiting"));
@@ -559,7 +568,8 @@
         el("dt", null, t("cert.next_renew")), el("dd", null, fmtDay(cert.next_renew)),
         el("dt", null, t("cert.dsm_target")), el("dd", null, dsmName, " ", deploy),
         el("dt", null, t("cert.validation")),
-        el("dd", null, (cert.plugin || "–") + (cert.challenge_alias ? " · " + t("cert.alias", { alias: cert.challenge_alias }) : "")),
+        el("dd", null, (cert.plugin || "–") + (cert.challenge_alias ? " · " + t("cert.alias", { alias: cert.challenge_alias }) : "") +
+          (cert.dns_sleep ? " · " + t("cert.dns_sleep", { seconds: cert.dns_sleep }) : "")),
         el("dt", null, t("cert.keytype")), el("dd", null, keyTypeLabel(cert.keylength))),
       renewDueNotice(cert),
       actions,
@@ -692,6 +702,7 @@
         wildcard: false,
         extra: "",
         challengeAlias: "",
+        dnsSleep: "",
         aliasChecked: "",
         keylength: provider ? PROVIDERS[provider].keylength : "2048",
         dsmDesc: "",
@@ -893,6 +904,35 @@
     return true;
   }
 
+  // Fixed wait instead of acme.sh's public DNS check, for networks that block
+  // DNS-over-HTTPS and for DNS providers that publish changes slowly.
+  function dnsCheckSection() {
+    const d = wizard.data;
+    const on = el("input", { type: "checkbox", checked: !!d.dnsSleep });
+    const secs = input({ type: "number", min: "10", max: "3600", step: "10", value: d.dnsSleep || "120" });
+    const secsField = field(t("wiz.dnscheck.seconds"), secs, t("wiz.dnscheck.seconds_help"));
+    secsField.hidden = !d.dnsSleep;
+    on.addEventListener("change", () => {
+      d.dnsSleep = on.checked ? secs.value.trim() : "";
+      secsField.hidden = !on.checked;
+    });
+    secs.addEventListener("input", () => { if (on.checked) d.dnsSleep = secs.value.trim(); });
+    return el("details", { class: "advanced", open: !!d.dnsSleep },
+      el("summary", null, t("wiz.dnscheck.title")),
+      el("p", { class: "muted" }, t("wiz.dnscheck.intro")),
+      el("div", { class: "form" }, el("label", { class: "check" }, on, t("wiz.dnscheck.sleep")), secsField));
+  }
+
+  function dnsSleepValid() {
+    const v = wizard.data.dnsSleep;
+    if (!v) return true;
+    if (!/^\d+$/.test(v) || Number(v) < 10 || Number(v) > 3600) {
+      toast(t("wiz.dnscheck.invalid"), "error");
+      return false;
+    }
+    return true;
+  }
+
   async function wizDns(body) {
     const d = wizard.data;
     add(body, el("h2", null, t("wiz.dns.title")), el("p", { class: "muted" }, t("wiz.dns.intro")));
@@ -989,7 +1029,7 @@
     if (d.ionosZones) showZones(d.ionosZones);
     else if (useSaved) check();
 
-    add(area, aliasSection());
+    add(area, aliasSection(), dnsCheckSection());
     add(area, el("div", { class: "actions wizard-nav" },
       button(t("common.back"), { onclick: () => wizGo(1) }),
       el("div", { class: "actions" },
@@ -1000,7 +1040,7 @@
             if (!d.ionosZones || (prefixIn.value.trim() && !d.dnsEnv.IONOS_PREFIX)) {
               if (!(await check())) return;
             }
-            if (!aliasValid()) return;
+            if (!aliasValid() || !dnsSleepValid()) return;
             wizGo(3);
           }
         }))));
@@ -1030,13 +1070,13 @@
       plugin.optionsAlt.length ? group(t("wiz.dns.options_alt"), plugin.optionsAlt) : null);
     if (!keys.length) add(area, notice("info", t("wiz.dns.no_options")));
 
-    add(area, aliasSection());
+    add(area, aliasSection(), dnsCheckSection());
     add(area, wizNav(1, () => {
       d.dnsEnv = {};
       for (const [k, inp] of Object.entries(inputs)) {
         if (inp.value.trim()) d.dnsEnv[k] = inp.value.trim();
       }
-      if (!aliasValid()) return;
+      if (!aliasValid() || !dnsSleepValid()) return;
       wizGo(3);
     }));
   }
@@ -1342,6 +1382,8 @@
         el("dt", null, t("cert.validation")), el("dd", null, d.dnsPlugin),
         d.challengeAlias ? el("dt", null, t("wiz.summary.alias")) : null,
         d.challengeAlias ? el("dd", null, d.challengeAlias) : null,
+        d.dnsSleep ? el("dt", null, t("wiz.summary.dns_check")) : null,
+        d.dnsSleep ? el("dd", null, t("wiz.summary.dns_sleep", { seconds: d.dnsSleep })) : null,
         el("dt", null, t("cert.keytype")), el("dd", null, keyTypeLabel(d.keylength)),
         el("dt", null, t("cert.dsm_target")), el("dd", null, d.dsmDesc || t("cert.dsm_default_name"))),
       notice("info", t("wiz.summary.note")));
@@ -1361,6 +1403,7 @@
           domains: names.join("\n")
         };
         if (d.challengeAlias) params.challenge_alias = d.challengeAlias;
+        if (d.dnsSleep) params.dns_sleep = d.dnsSleep;
         for (const [k, v] of Object.entries(d.dnsEnv)) params["env_" + k] = v;
         const r = await api("issue", params);
         if (!r.ok) {

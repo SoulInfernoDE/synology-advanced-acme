@@ -515,8 +515,31 @@ check "overview shows the alias, acme.sh keeps it for renewals" '[ "$(jq -r ".ce
 r="$(cgi action=renew "id=*.aliased.test")"
 j="$(wait_job "$(jq -r .job <<<"$r")")"
 check "renewal uses the alias zone again" '[ "$(jq -r .rc <<<"$j")" = 0 ] && grep -q "for domain: _acme-challenge.alias-zone.test" <<<"$(jq -r .log <<<"$j")"' "$(jq -r .log <<<"$j")"
+sed -i "s/^Le_ChallengeAlias=.*/Le_ChallengeAlias='=_acme-challenge.alias-zone.test,'/" "$V/acme/*.aliased.test/*.aliased.test.conf"
+r="$(cgi action=certs)"
+check "an alias set with --domain-alias is shown without acme.sh's prefix" '[ "$(jq -r ".certs[] | select(.id == \"*.aliased.test\") | .challenge_alias" <<<"$r")" = _acme-challenge.alias-zone.test ]' "$r"
 cgi action=remove "id=*.aliased.test" >/dev/null
 curl -s -X POST -d '{"host":"_acme-challenge.aliased.test."}' http://127.0.0.1:8055/clear-cname >/dev/null
+
+echo "== Fixed wait instead of the public DNS check"
+# Networks that block DNS-over-HTTPS, slow DNS providers: acme.sh --dnssleep.
+for v in 5 3601 abc 0120; do
+  r="$(cgi action=issue server="$PEBBLE_DIR" plugin=dns_pebble keylength=2048 provider=custom dns_sleep=$v domains=wait.example.test)"
+  check "waiting time $v rejected" '[ "$(jq -r .error <<<"$r")" = invalid_dns_sleep ]' "$r"
+done
+r="$(cgi action=issue server="$PEBBLE_DIR" plugin=dns_pebble keylength=2048 provider=custom dns_sleep=10 domains=wait.example.test \
+  env_PEBBLE_CHALL_URL=http://127.0.0.1:8055)"
+j="$(wait_job "$(jq -r .job <<<"$r")")"
+log="$(jq -r .log <<<"$j")"
+check "certificate issued with a fixed wait of 10 s instead of the check" '[ "$(jq -r .rc <<<"$j")" = 0 ] && grep -q "Sleeping for .*10.* seconds to wait for the" <<<"$log" && ! grep -q "check each DNS record" <<<"$log"' "$log"
+r="$(cgi action=certs)"
+check "overview shows the waiting time, acme.sh keeps it for renewals" '[ "$(jq -r ".certs[] | select(.id == \"wait.example.test\") | .dns_sleep" <<<"$r")" = 10 ] && grep -qx "Le_DNSSleep=.10." "$V/acme/wait.example.test/wait.example.test.conf"' "$r"
+r="$(cgi action=issue server="$PEBBLE_DIR" plugin=dns_pebble keylength=2048 provider=custom force=1 domains=wait.example.test \
+  env_PEBBLE_CHALL_URL=http://127.0.0.1:8055)"
+j="$(wait_job "$(jq -r .job <<<"$r")")"
+r="$(cgi action=certs)"
+check "issued again without a waiting time: the setting is gone" '[ "$(jq -r .rc <<<"$j")" = 0 ] && [ "$(jq -r ".certs[] | select(.id == \"wait.example.test\") | .dns_sleep" <<<"$r")" = null ] && ! grep -q "^Le_DNSSleep=" "$V/acme/wait.example.test/wait.example.test.conf"' "$r $(jq -r .log <<<"$j" | tail -5)"
+cgi action=remove id=wait.example.test >/dev/null
 
 echo "== DSM task (2-step verification enforced for all administrators)"
 curl -s "http://127.0.0.1:${MOCK_PORT}/_set?otp_enforced=1" >/dev/null

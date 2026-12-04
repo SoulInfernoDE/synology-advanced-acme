@@ -221,6 +221,9 @@ valid_domain() {
   [[ "$1" =~ ^(\*\.)?([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z0-9-]{2,63}$ ]]
 }
 
+# valid_dns_sleep SECONDS: fixed wait instead of the public DNS check.
+valid_dns_sleep() { [[ "$1" =~ ^[1-9][0-9]{1,3}$ ]] && [ "$1" -le 3600 ]; }
+
 # valid_alias_domain NAME: a domain for the DNS alias mode (no wildcard).
 valid_alias_domain() { [[ "$1" != \** ]] && valid_domain "$1"; }
 

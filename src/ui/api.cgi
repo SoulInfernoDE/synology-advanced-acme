@@ -99,7 +99,7 @@ single_line() { [[ "$1" != *$'\n'* && "$1" != *$'\r'* ]]; }
 # --- Actions ------------------------------------------------------------------
 
 act_issue() {
-  local server plugin keylength provider desc force alias domains=() d k
+  local server plugin keylength provider desc force alias dnssleep domains=() d k
   server="$(p server)"
   plugin="$(p plugin)"
   keylength="$(p keylength)"
@@ -107,8 +107,10 @@ act_issue() {
   desc="$(p dsm_desc)"
   force="$(p force)"
   alias="$(p challenge_alias)"
+  dnssleep="$(p dns_sleep)"
   valid_https_url "$server" || fail invalid_server
   [ -z "$alias" ] || valid_alias_domain "$alias" || fail invalid_alias
+  [ -z "$dnssleep" ] || valid_dns_sleep "$dnssleep" || fail invalid_dns_sleep
   valid_plugin "$plugin" || fail invalid_plugin
   valid_keylength "$keylength" || fail invalid_keylength
   [[ "$provider" =~ ^[a-z0-9_]{0,32}$ ]] || fail invalid_provider
@@ -139,6 +141,8 @@ act_issue() {
   [ -n "$(p otp)" ] && export AACME_DSM_OTP="$(p otp)"
   # DNS alias mode: answer the challenges in the alias zone.
   [ -n "$alias" ] && export AACME_CHALLENGE_ALIAS="$alias"
+  # A fixed wait instead of acme.sh's public DNS check over DNS-over-HTTPS.
+  [ -n "$dnssleep" ] && export AACME_DNS_SLEEP="$dnssleep"
   local id
   id="$(job_spawn issue "${domains[0]}" -- "$server" "$plugin" "$keylength" "$(b64enc "$desc")" \
     "$([ "$force" = 1 ] && echo 1 || echo 0)" "$provider" "${domains[@]}")"

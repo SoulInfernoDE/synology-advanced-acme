@@ -14,7 +14,7 @@ date_to_epoch() {
 
 cert_json() {
   local dir="$1" id domain conf cer alt server plugin keylen created next hook deployed
-  local not_after_str not_after issuer meta desc alt_json first d calias
+  local not_after_str not_after issuer meta desc alt_json first d calias dnssleep
   id="$(basename "$dir")"
   domain="${id%_ecc}"
   conf="${dir}/${domain}.conf"
@@ -32,6 +32,10 @@ cert_json() {
     calias="${calias%%,*}"
   fi
   [ "$calias" = "no" ] && calias=""
+  # --domain-alias entries carry acme.sh's "=" prefix.
+  calias="${calias#=}"
+  dnssleep="$(acme_conf_get "$conf" Le_DNSSleep)"
+  [[ "$dnssleep" =~ ^[0-9]+$ ]] || dnssleep=""
   keylen="$(acme_conf_get "$conf" Le_Keylength)"
   created="$(acme_conf_get "$conf" Le_CertCreateTime)"
   next="$(acme_conf_get "$conf" Le_NextRenewTime)"
@@ -59,13 +63,13 @@ cert_json() {
   fi
   alt_json+="]"
 
-  printf '{"id":%s,"domain":%s,"alt":%s,"server":%s,"plugin":%s,"keylength":%s,"created":%s,"next_renew":%s,"not_after":%s,"not_after_str":%s,"issuer":%s,"deploy_hook":%s,"deployed":%s,"deploy_status":%s,"deploy_error":%s,"deploy_time":%s,"dsm_desc":%s,"has_meta":%s,"provider":%s,"challenge_alias":%s}' \
+  printf '{"id":%s,"domain":%s,"alt":%s,"server":%s,"plugin":%s,"keylength":%s,"created":%s,"next_renew":%s,"not_after":%s,"not_after_str":%s,"issuer":%s,"deploy_hook":%s,"deployed":%s,"deploy_status":%s,"deploy_error":%s,"deploy_time":%s,"dsm_desc":%s,"has_meta":%s,"provider":%s,"challenge_alias":%s,"dns_sleep":%s}' \
     "$(json_str "$id")" "$(json_str "$domain")" "$alt_json" "$(json_str "$server")" "$(json_str "$plugin")" \
     "$(json_str "$keylen")" "$(json_num "$created")" "$(json_num "$next")" "$(json_num "$not_after")" \
     "$(json_str "$not_after_str")" "$(json_str "$issuer")" "$(json_str "$hook")" "$(json_num "$deployed")" \
     "$(json_str "$(kv_get "$meta" deploy_status)")" "$(json_str "$(kv_get "$meta" deploy_error)")" \
     "$(json_num "$(kv_get "$meta" deploy_time)")" "$(json_str "$desc")" "$(json_bool "$([ -f "$meta" ] && echo 1)")" \
-    "$(json_str "$(kv_get "$meta" provider)")" "$(json_str "$calias")"
+    "$(json_str "$(kv_get "$meta" provider)")" "$(json_str "$calias")" "$(json_num "$dnssleep")"
 }
 
 # log_due_certs SINCE: certificates obtained since SINCE that are already due

@@ -174,6 +174,7 @@ job_issue() {
   local d
   for d in "$@"; do args+=(-d "$d"); done
   [ -n "${AACME_CHALLENGE_ALIAS:-}" ] && args+=(--challenge-alias "$AACME_CHALLENGE_ALIAS")
+  [ -n "${AACME_DNS_SLEEP:-}" ] && args+=(--dnssleep "$AACME_DNS_SLEEP")
   [ "$force" = 1 ] && args+=(--force)
   case "$keylength" in ec-*) ecc=(--ecc) ;; esac
 
@@ -188,6 +189,12 @@ job_issue() {
   acme "${args[@]}"
   rc=$?
   [ "$rc" = 0 ] || [ "$rc" = 2 ] && dns_save_env "$plugin"
+  # acme.sh keeps a fixed wait from an earlier issue for renewals: drop it when
+  # this issue checks DNS again.
+  if [ -z "${AACME_DNS_SLEEP:-}" ]; then
+    local cfg="${ACME_CFG}/${main}${ecc:+_ecc}/${main}.conf"
+    [ -f "$cfg" ] && grep -q '^Le_DNSSleep=' "$cfg" && sed -i '/^Le_DNSSleep=/d' "$cfg"
+  fi
   if [ "$rc" = 2 ]; then
     echo "@@INFO already_valid"
   elif [ "$rc" != 0 ]; then
