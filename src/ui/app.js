@@ -640,7 +640,7 @@
   }
 
   // List of DSM certificates with "create new" / "replace existing" choice.
-  function dsmTargetPicker(dsmResult, domain, current, onChange) {
+  function dsmTargetPicker(dsmResult, domain, current, onChange, noIntro) {
     const certs = (dsmResult.dsm && dsmResult.dsm.data && dsmResult.dsm.data.certificates) || [];
     const name = "t" + Math.random().toString(36).slice(2, 8);
     const wrap = el("div", { class: "radio-list" });
@@ -678,7 +678,7 @@
       add(wrap, opt(desc, t("dsm.target_replace", { name: desc || t("cert.dsm_default_name") }),
         lines.join(" · "), extra, !isNew && desc === current));
     }
-    return el("div", null, el("p", { class: "muted" }, t("dsm.target_intro")), wrap);
+    return el("div", null, noIntro ? null : el("p", { class: "muted" }, t("dsm.target_intro")), wrap);
   }
 
   // ---------------------------------------------------------------------------
@@ -706,6 +706,8 @@
         aliasChecked: "",
         keylength: provider ? PROVIDERS[provider].keylength : "2048",
         dsmDesc: "",
+        // Further certificates of this run: { text, dsmDesc } each.
+        more: [],
         dsmList: null,
         force: false
       };
@@ -1093,11 +1095,28 @@
       if (host) out.push(host + "." + d.zone);
       if (d.includeApex || !host) out.push(d.zone);
     }
-    for (const line of d.extra.split(/[\s,]+/)) {
+    return Array.from(new Set(out.concat(parseNames(d.extra))));
+  }
+
+  // Addresses typed into a list: one per line (spaces and commas also work).
+  function parseNames(text) {
+    const out = [];
+    for (const line of (text || "").split(/[\s,]+/)) {
       const v = line.trim().toLowerCase();
       if (v) out.push(v);
     }
     return Array.from(new Set(out));
+  }
+
+  // The certificates of this run. The first one comes from the domain fields,
+  // each further one from its own list; "holder" keeps its DSM target.
+  function wizardGroups() {
+    const d = wizard.data;
+    return [{ names: wizardDomains(), holder: d }].concat(d.more.map((b) => ({ names: parseNames(b.text), holder: b })));
+  }
+
+  function mainName(names) {
+    return (names[0] || "").replace(/^\*\./, "wildcard.");
   }
 
   // Step 4: domains
@@ -1107,11 +1126,32 @@
     const preview = el("div", { class: "preview" });
     const form = el("div", { class: "form" });
 
+    const pills = (names) => names.length ? names.map((n) => el("span", { class: "pill muted" }, n)) : t("wiz.domains.none");
     function update() {
-      const names = wizardDomains();
-      fill(preview, el("strong", null, t("wiz.domains.preview")), " ",
-        names.length ? names.map((n) => el("span", { class: "pill muted" }, n)) : t("wiz.domains.none"));
-      if (d.challengeAlias) showAliasPlan(names);
+      const groups = wizardGroups();
+      if (groups.length === 1) {
+        fill(preview, el("strong", null, t("wiz.domains.preview")), " ", pills(groups[0].names));
+      } else {
+        fill(preview, el("strong", null, t("wiz.domains.preview_many", { count: groups.length })),
+          groups.map((g, i) => el("div", { class: "preview-row" }, t("wiz.domains.cert_n", { n: i + 1 }) + ": ", pills(g.names))));
+      }
+      if (d.challengeAlias) showAliasPlan(groups.flatMap((g) => g.names));
+    }
+
+    // A pasted list with blank lines: offer one certificate per block.
+    function offerSplit(area, box, index) {
+      setTimeout(() => {
+        const parts = area.value.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
+        if (parts.length < 2) return fill(box);
+        fill(box, notice("info", t("wiz.domains.split_ask", { count: parts.length }), " ",
+          button(t("wiz.domains.split_yes", { count: parts.length }), { small: true, onclick: () => {
+            if (index === 0) d.extra = parts[0];
+            else d.more[index - 1].text = parts[0];
+            d.more.splice(index, 0, ...parts.slice(1).map((p) => ({ text: p, dsmDesc: "" })));
+            wizGo(3);
+          } }), " ",
+          button(t("wiz.domains.split_no"), { small: true, onclick: () => fill(box) })));
+      }, 0);
     }
 
     // With a DNS alias the domains do not need to be in the IONOS account.
@@ -1139,7 +1179,25 @@
     const extraIn = el("textarea", { rows: zones.length ? 2 : 4, placeholder: "nas.example.com\nwww.example.com" });
     extraIn.value = d.extra;
     extraIn.addEventListener("input", () => { d.extra = extraIn.value; update(); });
-    add(form, field(zones.length ? t("wiz.domains.extra") : t("wiz.domains.list"), extraIn, t("wiz.domains.list_help")));
+    const splitBox = el("div");
+    extraIn.addEventListener("paste", () => offerSplit(extraIn, splitBox, 0));
+    add(form, field(zones.length ? t("wiz.domains.extra") : t("wiz.domains.list"), extraIn, t("wiz.domains.list_help")), splitBox);
+
+    // Further certificates, each with its own list of addresses.
+    const blocks = d.more.map((b, i) => {
+      const area = el("textarea", { rows: 3, placeholder: "example.org\n*.example.org" });
+      area.value = b.text;
+      area.addEventListener("input", () => { b.text = area.value; update(); });
+      const box = el("div");
+      area.addEventListener("paste", () => offerSplit(area, box, i + 1));
+      return el("section", { class: "panel inset cert-block" },
+        el("div", { class: "cert-block-head" }, el("h3", null, t("wiz.domains.cert_n", { n: i + 2 })),
+          button(t("wiz.domains.remove_cert"), { small: true, onclick: () => { d.more.splice(i, 1); wizGo(3); } })),
+        el("div", { class: "form" }, field(t("wiz.domains.list"), area, t("wiz.domains.list_help"))), box);
+    });
+    const addCert = el("div", { class: "add-cert" },
+      button(t("wiz.domains.add_cert"), { small: true, onclick: () => { d.more.push({ text: "", dsmDesc: "" }); wizGo(3); } }),
+      el("span", { class: "muted" }, " " + t("wiz.domains.add_cert_help")));
 
     const keySel = el("select", null, KEY_TYPES.map((k) => el("option", { value: k }, keyTypeLabel(k))));
     keySel.value = d.keylength;
@@ -1151,7 +1209,7 @@
       el("label", { class: "check" }, force, t("wiz.domains.force")));
 
     const aliasBox = el("div");
-    add(body, form, preview, aliasBox, adv);
+    add(body, d.more.length ? el("h3", null, t("wiz.domains.cert_n", { n: 1 })) : null, form, blocks, addCert, preview, aliasBox, adv);
     update();
 
     // The CNAME records the DNS alias needs, and their check.
@@ -1195,16 +1253,23 @@
     // The records still to check, shown while the domains are typed in.
     function showAliasPlan(names) {
       showAliasGuide(aliasRecords(names), names.length ? el("div", { class: "actions" },
-        button(t("wiz.alias.check"), { small: true, onclick: () => { d.aliasChecked = ""; checkAlias(wizardDomains()); } })) : null);
+        button(t("wiz.alias.check"), { small: true, onclick: () => { d.aliasChecked = ""; checkAlias(wizardGroups().flatMap((g) => g.names)); } })) : null);
     }
 
     async function next() {
-      const names = wizardDomains();
+      // Further certificates left empty are dropped.
+      d.more = d.more.filter((b) => parseNames(b.text).length);
+      const groups = wizardGroups();
+      const names = groups.flatMap((g) => g.names);
       const bad = names.filter((n) => !/^(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}$/i.test(n));
-      if (!names.length) return toast(t("wiz.domains.none"), "error");
+      if (!groups[0].names.length) return toast(t("wiz.domains.none"), "error");
       if (bad.length) return toast(t("wiz.domains.invalid", { names: bad.join(", ") }), "error");
+      // acme.sh names a certificate after its first address, so an address
+      // may belong to one certificate of the run only.
+      const dup = names.find((n, i) => names.indexOf(n) !== i);
+      if (dup) return toast(t("wiz.domains.duplicate", { name: dup }), "error");
       if (d.challengeAlias && !(await checkAlias(names))) return;
-      if (!d.dsmDesc) d.dsmDesc = names[0].replace(/^\*\./, "wildcard.");
+      for (const g of groups) if (!g.holder.dsmDesc) g.holder.dsmDesc = mainName(g.names);
       wizGo(4);
     }
     add(body, wizNav(2, next));
@@ -1348,11 +1413,23 @@
 
     function showPicker(r) {
       d.dsmList = r;
+      const groups = wizardGroups();
+      const pickers = groups.length === 1 ?
+        dsmTargetPicker(r, mainName(groups[0].names), d.dsmDesc, (v) => { d.dsmDesc = v; }) :
+        [el("p", { class: "muted" }, t("dsm.target_intro"))].concat(groups.map((g, i) => el("section", { class: "panel inset cert-block" },
+          el("h3", null, t("wiz.domains.cert_n", { n: i + 1 }) + " · " + g.names[0]),
+          dsmTargetPicker(r, mainName(g.names), g.holder.dsmDesc, (v) => { g.holder.dsmDesc = v; }, true))));
       fill(area,
         notice("ok", dsmConnectedNotice(r), " ",
           button(t("dsm.change_account"), { small: true, onclick: () => withAccountForm() })),
-        dsmTargetPicker(r, wizardDomains()[0].replace(/^\*\./, "wildcard."), d.dsmDesc, (v) => { d.dsmDesc = v; }),
-        wizNav(3, () => wizGo(5)));
+        pickers,
+        wizNav(3, () => {
+          // Two certificates of the run must not end up in the same DSM certificate.
+          const descs = groups.map((g) => g.holder.dsmDesc);
+          const dup = descs.find((v, i) => descs.indexOf(v) !== i);
+          if (dup !== undefined) return toast(t("wiz.dsm.same_target", { name: dup || t("cert.dsm_default_name") }), "error");
+          wizGo(5);
+        }));
     }
 
     const withAccountForm = (...before) => fill(area, ...before, dsmAccountForm(async (r) => {
@@ -1373,51 +1450,77 @@
   // Step 6: summary and run
   function wizSummary(body) {
     const d = wizard.data;
-    const names = wizardDomains();
+    const groups = wizardGroups();
+    const multi = groups.length > 1;
+    const dsmName = (g) => g.holder.dsmDesc || t("cert.dsm_default_name");
     add(body, el("h2", null, t("wiz.summary.title")),
       el("dl", { class: "facts wide" },
         el("dt", null, t("cert.provider")), el("dd", null, t("provider." + d.provider + ".name")),
         el("dt", null, t("wiz.summary.server")), el("dd", null, d.server),
-        el("dt", null, t("wiz.summary.domains")), el("dd", null, names.join(", ")),
+        multi ? groups.flatMap((g, i) => [el("dt", null, t("wiz.domains.cert_n", { n: i + 1 })),
+          el("dd", null, g.names.join(", "), el("div", { class: "sub" }, t("wiz.summary.dsm_name", { name: dsmName(g) })))]) :
+          [el("dt", null, t("wiz.summary.domains")), el("dd", null, groups[0].names.join(", "))],
         el("dt", null, t("cert.validation")), el("dd", null, d.dnsPlugin),
         d.challengeAlias ? el("dt", null, t("wiz.summary.alias")) : null,
         d.challengeAlias ? el("dd", null, d.challengeAlias) : null,
         d.dnsSleep ? el("dt", null, t("wiz.summary.dns_check")) : null,
         d.dnsSleep ? el("dd", null, t("wiz.summary.dns_sleep", { seconds: d.dnsSleep })) : null,
         el("dt", null, t("cert.keytype")), el("dd", null, keyTypeLabel(d.keylength)),
-        el("dt", null, t("cert.dsm_target")), el("dd", null, d.dsmDesc || t("cert.dsm_default_name"))),
+        multi ? null : [el("dt", null, t("cert.dsm_target")), el("dd", null, dsmName(groups[0]))]),
       notice("info", t("wiz.summary.note")));
 
+    // One box per certificate; the certificates are requested one after
+    // another, and "try again" repeats only the ones that failed.
     const jobBox = el("div");
-    const runBtn = button(t("wiz.summary.run"), {
+    const boxes = groups.map((g, i) => multi ? el("section", { class: "panel inset cert-block" },
+      el("h3", null, t("wiz.domains.cert_n", { n: i + 1 }) + " · " + g.names[0])) : el("div"));
+    const results = groups.map(() => el("div"));
+    const done = groups.map(() => false);
+    boxes.forEach((b, i) => add(b, results[i]));
+    const summaryBox = el("div");
+    add(jobBox, boxes, summaryBox);
+    const runBtn = button(multi ? t("wiz.summary.run_many", { count: groups.length }) : t("wiz.summary.run"), {
       kind: "primary",
       onclick: async () => {
         runBtn.disabled = true;
-        const params = {
-          server: d.server,
-          plugin: d.dnsPlugin,
-          keylength: d.keylength,
-          provider: d.provider,
-          dsm_desc: d.dsmDesc,
-          force: d.force ? "1" : "0",
-          domains: names.join("\n")
-        };
-        if (d.challengeAlias) params.challenge_alias = d.challengeAlias;
-        if (d.dnsSleep) params.dns_sleep = d.dnsSleep;
-        for (const [k, v] of Object.entries(d.dnsEnv)) params["env_" + k] = v;
-        const r = await api("issue", params);
-        if (!r.ok) {
-          runBtn.disabled = false;
-          return toast(errText(r.error), "error");
+        fill(summaryBox);
+        for (let i = 0; i < groups.length; i++) {
+          if (done[i]) continue;
+          const g = groups[i];
+          const params = {
+            server: d.server,
+            plugin: d.dnsPlugin,
+            keylength: d.keylength,
+            provider: d.provider,
+            dsm_desc: g.holder.dsmDesc,
+            force: d.force ? "1" : "0",
+            domains: g.names.join("\n")
+          };
+          if (d.challengeAlias) params.challenge_alias = d.challengeAlias;
+          if (d.dnsSleep) params.dns_sleep = d.dnsSleep;
+          for (const [k, v] of Object.entries(d.dnsEnv)) params["env_" + k] = v;
+          const r = await api("issue", params);
+          if (!r.ok) {
+            if (!multi) {
+              runBtn.disabled = false;
+              return toast(errText(r.error), "error");
+            }
+            fill(results[i], notice("error", errText(r.error)));
+            continue;
+          }
+          const res = await trackJob(r.job, results[i], { steps: ["issue", "deploy"], okText: multi ? null : t("wiz.summary.success") });
+          done[i] = res.ok;
         }
-        const res = await trackJob(r.job, jobBox, { steps: ["issue", "deploy"], okText: t("wiz.summary.success") });
-        if (res.ok) {
+        const ok = done.filter(Boolean).length;
+        if (ok === groups.length) {
           nav.remove();
-          add(jobBox, notice("ok", t("wiz.summary.success_next")),
+          add(summaryBox, multi ? notice("ok", t("wiz.summary.success_many", { count: groups.length })) : null,
+            notice("ok", t("wiz.summary.success_next")),
             el("div", { class: "actions" }, button(t("wiz.summary.to_overview"), {
               kind: "primary", onclick: () => { wizard.reset(null); go("certs"); }
             })));
         } else {
+          if (multi) fill(summaryBox, notice("warn", t("wiz.summary.partial", { ok: ok, count: groups.length })));
           runBtn.disabled = false;
           runBtn.textContent = t("wiz.summary.retry");
         }

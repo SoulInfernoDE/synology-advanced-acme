@@ -293,6 +293,10 @@ textarea { resize: vertical; }
 /* DNS alias: the CNAME records to create */
 .panel.inset { box-shadow: none; background: var(--surface-2); margin: 12px 0; padding: 14px 16px; }
 .panel.inset h3 { margin: 0 0 6px; font-size: 15px; }
+.cert-block-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.cert-block-head h3 { margin: 0; }
+.add-cert { margin: 4px 0 12px; }
+.preview-row { margin-top: 4px; }
 .alias-table { border-collapse: collapse; margin: 6px 0 10px; }
 .alias-table td { padding: 4px 8px 4px 0; vertical-align: middle; word-break: break-all; }
 .alias-table code { font-size: 12.5px; }
