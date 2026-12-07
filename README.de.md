@@ -49,10 +49,12 @@ Der Zertifikatsdialog gehört zum Betriebssystem und liegt unter `/usr/syno`. Je
 1. Das Paket aus den Releases herunterladen oder selbst bauen (siehe unten):
    - DSM 7: `AdvancedACME-<version>-noarch.spk`
    - DSM 6.2.4: `AdvancedACME-<version>-dsm6-noarch.spk`
-2. In DSM **Paket-Zentrum > Manuelle Installation** öffnen und die Datei auswählen. DSM weist darauf hin, dass das Paket nicht von Synology signiert ist. Das ist bei Drittanbieter-Paketen normal. DSM 6 installiert standardmäßig nur signierte Pakete: Dort zuerst **Paket-Zentrum > Einstellungen > Allgemein > Vertrauensebene** auf *Beliebiger Herausgeber* stellen.
+2. In DSM **Paket-Zentrum > Manuelle Installation** öffnen und die Datei auswählen. DSM weist darauf hin, dass das Paket nicht von Synology signiert ist. Das ist bei Drittanbieter-Paketen normal. DSM 6 installiert standardmäßig nur von Synology signierte Pakete; das DSM-6-Paket ist von Advanced ACME signiert, siehe unten.
 3. **Advanced ACME** im Hauptmenü öffnen und dem Assistenten folgen.
 
 Voraussetzungen: DSM 7.0 oder neuer oder DSM 6.2.4; beliebige CPU-Architektur (`noarch`).
+
+**DSM 6: dem Herausgeber einmal vertrauen.** Unter **Paket-Zentrum > Einstellungen > Zertifikat** die Datei [`docs/signing-key.asc`](docs/signing-key.asc) importieren (liegt auch jedem Release bei; Fingerabdruck `4949 D56C 8373 7011 18C0  5DB4 13EA 0DE9 2E4E 9DC2`), dann **Paket-Zentrum > Einstellungen > Allgemein > Vertrauensebene** auf *Synology Inc. und vertrauenswürdige Herausgeber* stellen. DSM 6 installiert das Paket dann und prüft seine Signatur (mit Zeitstempel von Synology). Ohne das Zertifikat zu importieren, funktioniert auch die Vertrauensebene *Jeder Herausgeber*.
 
 DSM 6 und DSM 7 lehnen jeweils das Paket des anderen ab, deshalb gibt es denselben Inhalt als zwei Dateien. Unter DSM 6 sind Zertifikate nur RSA, weil DSM 6 keine ECDSA-Zertifikate installieren kann, und acme.sh wird nur mit dem Paket aktualisiert (die Signaturprüfung neuerer acme.sh-Releases braucht Python 3, das DSM 6 nicht hat).
 
@@ -139,7 +141,7 @@ tools/                           Hilfsskripte für den Build
 ./build.sh
 ```
 
-Die Ergebnisse liegen in `dist/AdvancedACME-<version>-noarch.spk` (DSM 7) und `dist/AdvancedACME-<version>-dsm6-noarch.spk` (DSM 6.2.4), mit demselben Inhalt. Benötigt werden bash, tar und python3. Die Version steht in `VERSION`.
+Die Ergebnisse liegen in `dist/AdvancedACME-<version>-noarch.spk` (DSM 7) und `dist/AdvancedACME-<version>-dsm6-noarch.spk` (DSM 6.2.4), mit demselben Inhalt. Mit `SIGN_KEY=<Fingerabdruck>` (und `GNUPGHOME` auf den Schlüssel) signiert build.sh das DSM-6-Paket mit `tools/sign-spk.py`, so wie Synologys Paketsignatur funktioniert: eine abgetrennte GPG-Signatur über die Paketdateien, mit Zeitstempel von Synologys Zeitstempel-Server. Benötigt werden bash, tar und python3. Die Version steht in `VERSION`.
 
 Andere Paketsysteme können nur die Paketinhalte übernehmen: `./build.sh --stage VERZEICHNIS` schreibt die Dateien von `package.tgz` nach `VERZEICHNIS` und verwendet ein dort unter `acme.sh` bereits vorhandenes acme.sh statt `vendor/acme.sh`. Mit `ACME_UPDATES=0` entfallen die optionalen acme.sh-Updates in der Oberfläche; acme.sh wird dann nur mit dem Paket aktualisiert. Advanced ACME ermittelt Paketnamen und Paketbenutzer zur Laufzeit, das Paket darf also anders heißen (zum Beispiel `advanced-acme` mit dem Benutzer `sc-advanced-acme`).
 

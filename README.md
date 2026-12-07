@@ -49,10 +49,12 @@ The DSM certificate dialog is part of the operating system, under `/usr/syno`. A
 1. Download the package from the releases, or build it yourself (see below):
    - DSM 7: `AdvancedACME-<version>-noarch.spk`
    - DSM 6.2.4: `AdvancedACME-<version>-dsm6-noarch.spk`
-2. In DSM, open **Package Center > Manual Install** and select the file. DSM warns that the package is not signed by Synology, which is normal for third-party packages. DSM 6 installs only signed packages by default: first set **Package Center > Settings > General > Trust Level** to *Any publisher*.
+2. In DSM, open **Package Center > Manual Install** and select the file. DSM warns that the package is not signed by Synology, which is normal for third-party packages. DSM 6 installs only packages signed by Synology by default; the DSM 6 package is signed by Advanced ACME, see below.
 3. Open **Advanced ACME** from the main menu and follow the assistant.
 
 Requirements: DSM 7.0 or newer, or DSM 6.2.4; any CPU architecture (`noarch`).
+
+**DSM 6: trust the publisher once.** In **Package Center > Settings > Certificate**, import [`docs/signing-key.asc`](docs/signing-key.asc) (also attached to every release; fingerprint `4949 D56C 8373 7011 18C0  5DB4 13EA 0DE9 2E4E 9DC2`), then set **Package Center > Settings > General > Trust Level** to *Synology Inc. and trusted publishers*. DSM 6 then installs the package and checks its signature (timestamped by Synology). Without importing the certificate, the trust level *Any publisher* works as well.
 
 DSM 6 and DSM 7 each refuse the other's package, so the same contents ship as two files. On DSM 6, certificates are RSA only, because DSM 6 cannot install ECDSA certificates, and acme.sh is updated with the package only (checking the signature of newer acme.sh releases needs Python 3, which DSM 6 does not have).
 
@@ -139,7 +141,7 @@ tools/                           build helpers
 ./build.sh
 ```
 
-The results are `dist/AdvancedACME-<version>-noarch.spk` (DSM 7) and `dist/AdvancedACME-<version>-dsm6-noarch.spk` (DSM 6.2.4), with the same contents. It needs bash, tar and python3. The version is set in `VERSION`.
+The results are `dist/AdvancedACME-<version>-noarch.spk` (DSM 7) and `dist/AdvancedACME-<version>-dsm6-noarch.spk` (DSM 6.2.4), with the same contents. With `SIGN_KEY=<fingerprint>` (and `GNUPGHOME` pointing to the key), build.sh signs the DSM 6 package with `tools/sign-spk.py`, the way Synology's package signing works: a detached GPG signature over the package files, timestamped by Synology's timestamp server. It needs bash, tar and python3. The version is set in `VERSION`.
 
 Other packaging systems can take only the package contents: `./build.sh --stage DIR` writes the files of `package.tgz` to `DIR` and uses an acme.sh that is already in `DIR/acme.sh` instead of `vendor/acme.sh`. With `ACME_UPDATES=0` the build leaves out the optional acme.sh updates from the interface; acme.sh is then updated only with the package. Advanced ACME finds its package name and package user at runtime, so the package may be named differently (for example `advanced-acme` with the user `sc-advanced-acme`).
 

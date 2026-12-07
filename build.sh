@@ -11,6 +11,8 @@
 # Environment:
 #   ACME_UPDATES=0   build without the optional acme.sh updates from the GUI
 #                    (acme.sh is then updated only with the package)
+#   SIGN_KEY=<id>    sign the DSM 6 package (tools/sign-spk.py; GNUPGHOME holds
+#                    the key)
 #
 # Requirements: bash, tar, gzip, python3 (build time only).
 set -euo pipefail
@@ -118,5 +120,10 @@ for variant in "-:7.0-40000" "-dsm6-:6.2.4-25556"; do
   rm -f "$SPK"
   tar --owner=0 --group=0 --numeric-owner -C "$STAGE/spk" -cf "$SPK" \
     INFO package.tgz scripts conf WIZARD_UIFILES PACKAGE_ICON.PNG PACKAGE_ICON_256.PNG LICENSE
+  # DSM 6 checks package signatures (DSM 7 does not use them for third-party
+  # packages): sign the DSM 6 package when a key is given.
+  if [ -n "${SIGN_KEY:-}" ] && [ "${variant%%:*}" = "-dsm6-" ]; then
+    python3 "$ROOT/tools/sign-spk.py" --key "$SIGN_KEY" "$SPK" >/dev/null
+  fi
   echo "built $SPK ($(du -h "$SPK" | cut -f1))"
 done
