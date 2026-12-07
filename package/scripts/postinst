@@ -1,6 +1,12 @@
 #!/bin/sh
 # Prepare the persistent data directory. It survives package and DSM updates.
-PKG_VAR="${SYNOPKG_PKGVAR:-/var/packages/${SYNOPKG_PKGNAME:-AdvancedACME}/var}"
+# Data directory: DSM 7 passes SYNOPKG_PKGVAR (var -> @appdata); DSM 6 has no
+# such folder and keeps the package's "etc" across updates.
+PKG_DIR="/var/packages/${SYNOPKG_PKGNAME:-AdvancedACME}"
+PKG_VAR="${SYNOPKG_PKGVAR:-}"
+if [ -z "$PKG_VAR" ]; then
+  if [ -d "$PKG_DIR/var" ] || [ ! -d "$PKG_DIR/etc" ]; then PKG_VAR="$PKG_DIR/var"; else PKG_VAR="$PKG_DIR/etc"; fi
+fi
 mkdir -p "$PKG_VAR/acme" "$PKG_VAR/secrets" "$PKG_VAR/meta" "$PKG_VAR/jobs" "$PKG_VAR/logs"
 chmod 700 "$PKG_VAR" "$PKG_VAR/secrets"
 exit 0

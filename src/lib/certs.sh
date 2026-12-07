@@ -50,7 +50,13 @@ cert_json() {
   not_after=""
   [ -n "$not_after_str" ] && not_after="$(date_to_epoch "$not_after_str")"
   meta="$(meta_file "$domain")"
-  desc="$(b64dec "$(kv_get "$meta" dsm_desc_b64)")"
+  # No name stored (only possible for a lost meta file): the hook installs the
+  # certificate under its domain, never into the default certificate.
+  if [ -f "$meta" ] && grep -q '^dsm_desc_b64=' "$meta"; then
+    desc="$(b64dec "$(kv_get "$meta" dsm_desc_b64)")"
+  else
+    desc="$domain"
+  fi
 
   alt_json="["
   first=1
@@ -137,7 +143,11 @@ cmd_remove() {
   fi
   out="$(acme --remove -d "$domain" "${ecc[@]}" 2>&1)"
   rm -rf "$dir"
-  rm -f "$(meta_file "$domain")"
+  # RSA and ECDSA certificates of one domain share the meta file (with the DSM
+  # certificate name): keep it while the other one still exists.
+  local twin="${domain}_ecc"
+  [ -n "${ecc[*]}" ] && twin="$domain"
+  cert_exists "$twin" || rm -f "$(meta_file "$domain")"
   lock_release
   printf '{"ok":true,"log":%s}' "$(json_str "$(printf '%s' "$out" | strip_ansi)")"
 }

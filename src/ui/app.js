@@ -39,6 +39,10 @@
   };
 
   const KEY_TYPES = ["ec-256", "ec-384", "2048", "3072", "4096"];
+  // DSM 6.2 cannot install ECDSA certificates: offer RSA only there.
+  const rsaOnly = () => !!(state.status && state.status.platform && state.status.platform.ecc === false);
+  const keyTypes = () => rsaOnly() ? KEY_TYPES.filter((k) => !k.startsWith("ec-")) : KEY_TYPES;
+  const defaultKey = (k) => rsaOnly() && k.startsWith("ec-") ? "2048" : k;
 
   // ---------------------------------------------------------------------------
   // i18n: English is the base and fallback catalog.
@@ -278,6 +282,7 @@
     [/rateLimited|too many/i, "hint.rate_limit"],
     [/Invalid status|Verify error|Incorrect TXT record|NXDOMAIN/i, "hint.dns_verify"],
     [/No DOH/, "hint.doh_blocked"],
+    [/\b5598\b/, "hint.dsm_ecc"],
     [/Timed out waiting for DNS/i, "hint.dns_timeout"],
     [/caa|CAA record/i, "hint.caa"],
     [/Could not get nonce|Can not init api|Couldn't resolve host|timed out|timeout/i, "hint.network"],
@@ -704,7 +709,7 @@
         challengeAlias: "",
         dnsSleep: "",
         aliasChecked: "",
-        keylength: provider ? PROVIDERS[provider].keylength : "2048",
+        keylength: defaultKey(provider ? PROVIDERS[provider].keylength : "2048"),
         dsmDesc: "",
         // Further certificates of this run: { text, dsmDesc } each.
         more: [],
@@ -1199,13 +1204,14 @@
       button(t("wiz.domains.add_cert"), { small: true, onclick: () => { d.more.push({ text: "", dsmDesc: "" }); wizGo(3); } }),
       el("span", { class: "muted" }, " " + t("wiz.domains.add_cert_help")));
 
-    const keySel = el("select", null, KEY_TYPES.map((k) => el("option", { value: k }, keyTypeLabel(k))));
+    if (!keyTypes().includes(d.keylength)) d.keylength = defaultKey(d.keylength);
+    const keySel = el("select", null, keyTypes().map((k) => el("option", { value: k }, keyTypeLabel(k))));
     keySel.value = d.keylength;
     keySel.addEventListener("change", () => { d.keylength = keySel.value; });
     const force = el("input", { type: "checkbox", checked: d.force });
     force.addEventListener("change", () => { d.force = force.checked; });
     const adv = el("details", { class: "advanced" }, el("summary", null, t("common.advanced")),
-      field(t("wiz.domains.keytype"), keySel, t("wiz.domains.keytype_help")),
+      field(t("wiz.domains.keytype"), keySel, rsaOnly() ? t("wiz.domains.keytype_rsa_only") : t("wiz.domains.keytype_help")),
       el("label", { class: "check" }, force, t("wiz.domains.force")));
 
     const aliasBox = el("div");

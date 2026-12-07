@@ -3,7 +3,13 @@
 # removes the package data itself for this key; remove the contents here as
 # well so no access data is left behind, and delete the DSM account the
 # wizard created. Never on upgrades.
-PKG_VAR="${SYNOPKG_PKGVAR:-/var/packages/${SYNOPKG_PKGNAME:-AdvancedACME}/var}"
+# Data directory: DSM 7 passes SYNOPKG_PKGVAR (var -> @appdata); DSM 6 has no
+# such folder and keeps the package's "etc" across updates.
+PKG_DIR="/var/packages/${SYNOPKG_PKGNAME:-AdvancedACME}"
+PKG_VAR="${SYNOPKG_PKGVAR:-}"
+if [ -z "$PKG_VAR" ]; then
+  if [ -d "$PKG_DIR/var" ] || [ ! -d "$PKG_DIR/etc" ]; then PKG_VAR="$PKG_DIR/var"; else PKG_VAR="$PKG_DIR/etc"; fi
+fi
 BIN="${SYNOPKG_PKGDEST:-/var/packages/${SYNOPKG_PKGNAME:-AdvancedACME}/target}/bin/advanced-acme"
 if [ "${wizard_delete_data}" = "true" ] && [ "${SYNOPKG_PKG_STATUS}" != "UPGRADE" ] && [ -d "$PKG_VAR" ]; then
   # Delete the DSM account "advanced-acme" if Advanced ACME created it.
@@ -14,7 +20,7 @@ if [ "${wizard_delete_data}" = "true" ] && [ "${SYNOPKG_PKG_STATUS}" != "UPGRADE
       "$BIN" dsm-forget >/dev/null 2>&1
     fi
   fi
-  # The trailing slash follows the var symlink to @appdata.
+  # The trailing slash follows the var symlink to @appdata (DSM 7).
   find "$PKG_VAR/" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null
 fi
 exit 0

@@ -27,6 +27,7 @@ cmd_status() {
     "$(json_str "$(acme_sh_version)")" "$(json_str "$(acme_sh_version "$ACME_BUNDLED")")" \
     "$(json_bool "$([ "$ACME_HOME" = "$ACME_UPDATED" ] && echo 1)")" "$(json_bool "$(acme_updates_allowed && echo 1)")" \
     "$(json_str "$(kv_get "$ACME_UPDATE_STATE" latest | sed 's/^v//')")" "$(json_num "$(kv_get "$ACME_UPDATE_STATE" checked)")"
+  printf '"platform":{"dsm_major":%s,"ecc":%s},' "$(json_num "$(dsm_major)")" "$(json_bool "$(ecc_supported && echo 1)")"
   printf '"paths":{"var":%s,"acme_home":%s,"acme_config":%s,"cli":"/usr/local/bin/advanced-acme"}}' \
     "$(json_str "$AACME_VAR")" "$(json_str "$ACME_HOME")" "$(json_str "$ACME_CFG")"
 }

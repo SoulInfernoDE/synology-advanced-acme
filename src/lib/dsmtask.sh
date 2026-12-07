@@ -87,9 +87,18 @@ cmd_dsm_create_task() {
     return 0
   fi
   # DSM asks for the password again before it saves a task that runs as root.
-  resp="$(DSM_API_VERSION=2 dsm_call SYNO.Core.User.PasswordConfirm auth "password=$(json_str "$apass")")"
+  # DSM 7 stores such tasks through EventScheduler.Root; DSM 6 has only
+  # EventScheduler, where an administrator may set root as owner.
+  local sched=SYNO.Core.EventScheduler.Root confirm_ver=2
+  if [ -z "$(dsm_api_max SYNO.Core.EventScheduler.Root)" ]; then
+    sched=SYNO.Core.EventScheduler
+    confirm_ver="$(dsm_api_max SYNO.Core.User.PasswordConfirm)"
+    [[ "$confirm_ver" =~ ^[0-9]+$ ]] || confirm_ver=1
+  fi
+  resp="$(DSM_API_VERSION=$confirm_ver dsm_call SYNO.Core.User.PasswordConfirm auth "password=$(json_str "$apass")")"
   token="$(json_field "$resp" SynoConfirmPWToken)"
-  if [ -z "$token" ]; then
+  # DSM 6 confirms the session itself and returns no token.
+  if [ -z "$token" ] && ! { [ "$sched" = SYNO.Core.EventScheduler ] && dsm_ok "$resp"; }; then
     dsm_logout
     printf '{"ok":false,"error":"dsm_task_confirm","code":%s}' "$(json_str "$(dsm_error_code "$resp")")"
     return 0
@@ -97,17 +106,17 @@ cmd_dsm_create_task() {
   rm -f "${AACME_TASK_Q}/remove"
   mkdir -p "${AACME_TASK_Q}/queue"
   local args=("task_name=$(json_str "$TASK_NAME")" 'owner={"0":"root"}' 'event="bootup"' enable=true
-    'depend_on_task=""' notify_enable=false 'notify_mail=""' notify_if_error=false 'operation_type="script"'
-    "SynoConfirmPWToken=$(json_str "$token")")
+    'depend_on_task=""' notify_enable=false 'notify_mail=""' notify_if_error=false 'operation_type="script"')
+  [ -n "$token" ] && args+=("SynoConfirmPWToken=$(json_str "$token")")
   method=set
   resp='{"success":true}'
   # DSM 7.2 aborts "create" with a script of a few kilobytes but stores it
   # with "set": create the task with a placeholder first.
   if ! task_exists; then
     method=create
-    resp="$(DSM_API_VERSION=1 dsm_call SYNO.Core.EventScheduler.Root create "${args[@]}" 'operation="exit 0"')"
+    resp="$(DSM_API_VERSION=1 dsm_call "$sched" create "${args[@]}" 'operation="exit 0"')"
   fi
-  dsm_ok "$resp" && resp="$(DSM_API_VERSION=1 dsm_call SYNO.Core.EventScheduler.Root set "${args[@]}" \
+  dsm_ok "$resp" && resp="$(DSM_API_VERSION=1 dsm_call "$sched" set "${args[@]}" \
     "old_task_name=$(json_str "$TASK_NAME")" "operation=$(task_script | jq -Rs .)")"
   if ! dsm_ok "$resp"; then
     dsm_logout

@@ -44,7 +44,21 @@ auth_user() {
   # off). It goes into a query string, so only plain characters are accepted.
   local token="${HTTP_X_SYNO_TOKEN:-}"
   [[ "$token" =~ ^[A-Za-z0-9._-]*$ ]] || return 0
-  REQUEST_METHOD=GET QUERY_STRING="SynoToken=${token}" HTTP_X_SYNO_TOKEN="$token" "$AUTH_CGI" 2>/dev/null | tr -d '\r\n'
+  if [ -x "$AUTH_CGI" ]; then
+    REQUEST_METHOD=GET QUERY_STRING="SynoToken=${token}" HTTP_X_SYNO_TOKEN="$token" "$AUTH_CGI" 2>/dev/null | tr -d '\r\n'
+    return 0
+  fi
+  # DSM 6: authenticate.cgi is for root and group "system" only. Ask DSM's own
+  # Web API with the browser's session cookie and token instead; it answers
+  # only for a valid session whose token matches.
+  [ -n "${HTTP_COOKIE:-}" ] || return 0
+  dsm_detect
+  {
+    curl_opt header "Cookie: ${HTTP_COOKIE}"
+    curl_opt header "X-SYNO-TOKEN: ${token}"
+    curl_opt data "api=SYNO.Core.NormalUser&method=get&version=1"
+  } | dsm_curl --max-time 10 -K - "$(dsm_base)/webapi/entry.cgi" 2>/dev/null |
+    jq -r 'select(.success == true) | .data.username // empty' 2>/dev/null
 }
 
 is_admin() {
@@ -113,6 +127,7 @@ act_issue() {
   [ -z "$dnssleep" ] || valid_dns_sleep "$dnssleep" || fail invalid_dns_sleep
   valid_plugin "$plugin" || fail invalid_plugin
   valid_keylength "$keylength" || fail invalid_keylength
+  case "$keylength" in ec-*) ecc_supported || fail ecc_unsupported ;; esac
   [[ "$provider" =~ ^[a-z0-9_]{0,32}$ ]] || fail invalid_provider
   single_line "$desc" && [[ "$desc" != *\\* ]] && [ "${#desc}" -le 120 ] || fail invalid_desc
   while IFS= read -r d; do

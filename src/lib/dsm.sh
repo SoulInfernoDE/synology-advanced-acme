@@ -229,6 +229,13 @@ dsm_call() {
 
 dsm_ok() { printf '%s' "$1" | grep -q '^{.*"success" *: *true'; }
 
+# dsm_api_max API: highest version DSM offers for API (empty when missing).
+# DSM 6 lacks some APIs of DSM 7, such as SYNO.Core.EventScheduler.Root.
+dsm_api_max() {
+  dsm_curl "$(dsm_base)/webapi/query.cgi?api=SYNO.API.Info&version=1&method=query&query=$1" 2>/dev/null |
+    jq -r --arg a "$1" '.data[$a].maxVersion // empty' 2>/dev/null
+}
+
 dsm_cert_list_raw() {
   dsm_call SYNO.Core.Certificate.CRT list
 }

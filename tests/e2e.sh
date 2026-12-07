@@ -481,6 +481,24 @@ out="$("$T/bin/advanced-acme" acme --upgrade 2>&1)"
 check "CLI blocks --upgrade" '[ $? != 0 ] && grep -q "managed by the Advanced ACME package" <<<"$out"' "$out"
 cgi action=remove id=ecc.example.test_ecc >/dev/null
 
+echo "== RSA and ECDSA certificate of one domain"
+# Both share the meta file with the DSM certificate name: removing one must
+# keep the name of the other, which must never fall back to the default.
+for k in 2048 ec-256; do
+  r="$(cgi action=issue server="$PEBBLE_DIR" plugin=dns_pebble keylength=$k provider=custom dsm_desc=Twin domains=twin.example.test)"
+  wait_job "$(jq -r .job <<<"$r")" >/dev/null
+done
+cgi action=remove id=twin.example.test_ecc >/dev/null
+r="$(cgi action=deploy id=twin.example.test)"
+j="$(wait_job "$(jq -r .job <<<"$r")")"
+check "ECDSA twin removed: the RSA certificate keeps its DSM name" '[ "$(jq -r .rc <<<"$j")" = 0 ] && [ "$(mock_state | jq -r ".imports[-1].desc")" = Twin ] && [ "$(jq -r ".certs[] | select(.id == \"twin.example.test\") | .dsm_desc" <<<"$(cgi action=certs)")" = Twin ]' "$(jq -r .log <<<"$j")"
+sed -i '/^dsm_desc_b64=/d' "$V/meta/twin.example.test.conf"
+r="$(cgi action=deploy id=twin.example.test)"
+j="$(wait_job "$(jq -r .job <<<"$r")")"
+check "lost DSM name: installed under the domain, not into the default certificate" '[ "$(jq -r .rc <<<"$j")" = 0 ] && [ "$(mock_state | jq -r ".imports[-1].desc")" = twin.example.test ] && [ "$(mock_state | jq -r ".imports[-1].as_default")" != true ] && [ "$(jq -r ".certs[] | select(.id == \"twin.example.test\") | .dsm_desc" <<<"$(cgi action=certs)")" = twin.example.test ]' "$(mock_state | jq -c ".imports[-1]")"
+cgi action=remove id=twin.example.test >/dev/null
+check "last certificate of the domain removed: meta file gone" '[ ! -f "$V/meta/twin.example.test.conf" ]'
+
 echo "== DNS alias (validation through another domain)"
 # The domain stays at a provider without DNS API; a CNAME points its challenge
 # name to the alias zone, where the DNS plugin creates the TXT record.
@@ -625,6 +643,30 @@ check "task deletes itself when the package stays uninstalled, no longer set up"
 r="$(cgi action=activity)"
 check "activity log lists the steps in order" '[ "$(jq -r "[.events[].e] | map(select(startswith(\"dsm_task\"))) | join(\",\")" <<<"$r")" = "dsm_task_created,dsm_task_installed,dsm_task_installed,dsm_task_updated,dsm_task_updated,dsm_task_remove_requested,dsm_task_removed,dsm_task_created,dsm_task_removed" ]' "$r"
 curl -s "http://127.0.0.1:${MOCK_PORT}/_set?otp_enforced=0" >/dev/null
+cgi action=dsm_check "user=certbot" "pass=s3cret pass&=" >/dev/null
+
+echo "== DSM 6.2"
+# authenticate.cgi is for root and group "system" only on DSM 6: the CGI asks
+# DSM's Web API with the browser's session cookie and token instead.
+curl -s --data-urlencode api=SYNO.API.Auth --data-urlencode method=login --data-urlencode account=certbot \
+  --data-urlencode "passwd=s3cret pass&=" "http://127.0.0.1:${MOCK_PORT}/webapi/entry.cgi" >/dev/null
+r="$(AACME_AUTH_CGI=/nonexistent HTTP_COOKIE="smid=x; id=sid-certbot" HTTP_X_SYNO_TOKEN=tok cgi action=status)"
+check "DSM 6: session confirmed by DSM's Web API when authenticate.cgi cannot run" '[ "$(jq -r .ok <<<"$r")" = true ]' "$r"
+r="$(AACME_AUTH_CGI=/nonexistent HTTP_COOKIE="id=sid-certbot" HTTP_X_SYNO_TOKEN=wrong cgi action=status)"
+r2="$(AACME_AUTH_CGI=/nonexistent HTTP_X_SYNO_TOKEN=tok cgi action=status)"
+check "DSM 6: wrong token or no session cookie, no access" '[ "$(jq -r .error <<<"$r")" = not_logged_in ] && [ "$(jq -r .error <<<"$r2")" = not_logged_in ]' "$r $r2"
+r="$(AACME_DSM_MAJOR=6 cgi action=status)"
+check "DSM 6 reported to the UI (RSA only)" '[ "$(jq -c .platform <<<"$r")" = "{\"dsm_major\":6,\"ecc\":false}" ] && [ "$(jq -c .platform <<<"$(cgi action=status)")" = "{\"dsm_major\":7,\"ecc\":true}" ]' "$r"
+r="$(AACME_DSM_MAJOR=6 cgi action=issue server="$PEBBLE_DIR" plugin=dns_pebble keylength=ec-256 provider=custom domains=dsm6.example.test)"
+check "DSM 6: ECDSA refused before the request (DSM 6 cannot import it)" '[ "$(jq -r .error <<<"$r")" = ecc_unsupported ]' "$r"
+curl -s "http://127.0.0.1:${MOCK_PORT}/_set?dsm6=1" >/dev/null
+r="$(cgi action=dsm_create_task "user=certbot" "pass=s3cret pass&=")"
+st="$(mock_state)"
+check "DSM 6: boot-up task created as root through EventScheduler after confirming the session" '[ "$(jq -r .ok <<<"$r")" = true ] && [ "$(jq -r .mode <<<"$r")" = task ] && [ "$(jq -r "[.tasks[] | select(.event)][0] | \"\(.event) \(.owner)\"" <<<"$st")" = "bootup root" ]' "$r $st"
+cgi action=dsm_task_remove >/dev/null
+for _ in $(seq 1 20); do [ "$(event_tasks)" = 0 ] && break; sleep 1; done
+sleep 2
+curl -s "http://127.0.0.1:${MOCK_PORT}/_set?dsm6=0" >/dev/null
 cgi action=dsm_check "user=certbot" "pass=s3cret pass&=" >/dev/null
 
 echo "== Job lock"

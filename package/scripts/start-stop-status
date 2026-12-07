@@ -2,7 +2,13 @@
 # DSM service control for the Advanced ACME renewal service.
 
 PKG_TARGET="${SYNOPKG_PKGDEST:-/var/packages/${SYNOPKG_PKGNAME:-AdvancedACME}/target}"
-PKG_VAR="${SYNOPKG_PKGVAR:-/var/packages/${SYNOPKG_PKGNAME:-AdvancedACME}/var}"
+# Data directory: DSM 7 passes SYNOPKG_PKGVAR (var -> @appdata); DSM 6 has no
+# such folder and keeps the package's "etc" across updates.
+PKG_DIR="/var/packages/${SYNOPKG_PKGNAME:-AdvancedACME}"
+PKG_VAR="${SYNOPKG_PKGVAR:-}"
+if [ -z "$PKG_VAR" ]; then
+  if [ -d "$PKG_DIR/var" ] || [ ! -d "$PKG_DIR/etc" ]; then PKG_VAR="$PKG_DIR/var"; else PKG_VAR="$PKG_DIR/etc"; fi
+fi
 BIN="${PKG_TARGET}/bin/advanced-acme"
 PIDFILE="${PKG_VAR}/service.pid"
 

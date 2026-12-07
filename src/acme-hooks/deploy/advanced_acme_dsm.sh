@@ -50,8 +50,9 @@ advanced_acme_dsm_deploy() {
   SYNO_USE_TEMP_ADMIN=""
   export SYNO_USERNAME SYNO_PASSWORD SYNO_DEVICE_ID SYNO_DEVICE_NAME SYNO_OTP_CODE
 
-  # Certificate description in DSM (empty = DSM default certificate).
-  if [ -f "$_aad_meta" ]; then
+  # Certificate description in DSM (empty = DSM default certificate). Without a
+  # stored name the certificate goes under its domain, never into the default.
+  if grep -q '^dsm_desc_b64=' "$_aad_meta" 2>/dev/null; then
     SYNO_CERTIFICATE="$(_aad_kv "$_aad_meta" dsm_desc_b64 | base64 -d 2>/dev/null)"
   else
     SYNO_CERTIFICATE="$_aad_domain"
@@ -131,7 +132,7 @@ _aad_task_deploy() {
   # main name) becomes "_wildcard_.example.com".
   _aad_name="$(basename "$(dirname "$2")" | sed 's/^\*/_wildcard_/')"
   _aad_nonce="$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-  if [ -f "$_aad_meta" ]; then
+  if grep -q '^dsm_desc_b64=' "$_aad_meta" 2>/dev/null; then
     _aad_desc_b64="$(_aad_kv "$_aad_meta" dsm_desc_b64)"
   else
     _aad_desc_b64="$(printf '%s' "$_aad_domain" | base64 | tr -d '\n')"

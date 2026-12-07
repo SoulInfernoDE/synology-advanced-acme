@@ -1,6 +1,6 @@
 #!/bin/bash
 # Shared helpers for Advanced ACME. Sourced by the CLI, the CGI and the service.
-# Requires bash >= 4.4 (DSM 7 ships 4.4).
+# Requires bash >= 4.3 (DSM 6.2 ships 4.3, DSM 7 4.4).
 
 # The package name differs between builds (AdvancedACME from this repository,
 # a lower-case name in SynoCommunity builds). DSM passes it to package scripts;
@@ -18,7 +18,13 @@ aacme_detect_pkg() {
 }
 AACME_PKG="${AACME_PKG:-$(aacme_detect_pkg)}"
 AACME_TARGET="${AACME_TARGET:-/var/packages/${AACME_PKG}/target}"
-AACME_VAR="${AACME_VAR:-/var/packages/${AACME_PKG}/var}"
+# Data directory: DSM 7 gives packages "var" (@appdata); DSM 6 has none and
+# keeps the package's own "etc" (/usr/syno/etc/packages/<name>) across updates.
+aacme_default_var() {
+  local p="/var/packages/${AACME_PKG}"
+  if [ -d "$p/var" ] || [ ! -d "$p/etc" ]; then printf '%s/var' "$p"; else printf '%s/etc' "$p"; fi
+}
+AACME_VAR="${AACME_VAR:-$(aacme_default_var)}"
 # DSM desktop application id (INFO dsmappname), the same in every build.
 AACME_APP="SYNO.SDS.AdvancedACME.Application"
 # Build options (share/build.conf, written by build.sh), e.g. acme_updates=0.
@@ -244,6 +250,15 @@ valid_https_url() {
 valid_plugin() {
   [[ "$1" =~ ^dns_[A-Za-z0-9_]+$ ]] && [ -f "${ACME_HOME}/dnsapi/$1.sh" ]
 }
+
+# dsm_major: DSM major version (6 or 7). DSM 6.2 cannot import ECDSA
+# certificates (error 5598), so certificates there are RSA only.
+dsm_major() {
+  local m="${AACME_DSM_MAJOR:-}"
+  [ -n "$m" ] || m="$(sed -n 's/^majorversion="\([0-9]*\)".*/\1/p' /etc.defaults/VERSION 2>/dev/null)"
+  printf '%s' "${m:-7}"
+}
+ecc_supported() { [ "$(dsm_major)" -ge 7 ]; }
 
 valid_keylength() {
   case "$1" in ec-256 | ec-384 | 2048 | 3072 | 4096) return 0 ;; *) return 1 ;; esac

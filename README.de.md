@@ -6,7 +6,7 @@
 
 [English version](README.md)
 
-Automatische SSL-Zertifikate für Synology DSM 7 von **IONOS SSL**, Let's Encrypt, ZeroSSL oder jedem anderen ACME-Server. Die Einrichtung läuft über einen geführten Assistenten, die Erneuerung geschieht automatisch.
+Automatische SSL-Zertifikate für Synology DSM 7 und DSM 6.2.4 von **IONOS SSL**, Let's Encrypt, ZeroSSL oder jedem anderen ACME-Server. Die Einrichtung läuft über einen geführten Assistenten, die Erneuerung geschieht automatisch.
 
 Seit dem 10. März 2026 stellt IONOS SSL-Zertifikate mit einer technischen Gültigkeit von **180 Tagen** statt einem Jahr aus. Ein von Hand installiertes Zertifikat müsste also zweimal im Jahr getauscht werden. Der IONOS-ACME-Server verlangt *External Account Binding* (EAB), das der Zertifikatsdialog von DSM nicht beherrscht. Advanced ACME schließt diese Lücke.
 
@@ -46,11 +46,15 @@ Der Zertifikatsdialog gehört zum Betriebssystem und liegt unter `/usr/syno`. Je
 
 ## Installation
 
-1. `AdvancedACME-<version>-noarch.spk` aus den Releases herunterladen oder selbst bauen (siehe unten).
-2. In DSM **Paket-Zentrum > Manuelle Installation** öffnen und die Datei auswählen. DSM weist darauf hin, dass das Paket nicht von Synology signiert ist. Das ist bei Drittanbieter-Paketen normal.
+1. Das Paket aus den Releases herunterladen oder selbst bauen (siehe unten):
+   - DSM 7: `AdvancedACME-<version>-noarch.spk`
+   - DSM 6.2.4: `AdvancedACME-<version>-dsm6-noarch.spk`
+2. In DSM **Paket-Zentrum > Manuelle Installation** öffnen und die Datei auswählen. DSM weist darauf hin, dass das Paket nicht von Synology signiert ist. Das ist bei Drittanbieter-Paketen normal. DSM 6 installiert standardmäßig nur signierte Pakete: Dort zuerst **Paket-Zentrum > Einstellungen > Allgemein > Vertrauensebene** auf *Beliebiger Herausgeber* stellen.
 3. **Advanced ACME** im Hauptmenü öffnen und dem Assistenten folgen.
 
-Voraussetzungen: DSM 7.0 oder neuer, beliebige CPU-Architektur (`noarch`).
+Voraussetzungen: DSM 7.0 oder neuer oder DSM 6.2.4; beliebige CPU-Architektur (`noarch`).
+
+DSM 6 und DSM 7 lehnen jeweils das Paket des anderen ab, deshalb gibt es denselben Inhalt als zwei Dateien. Unter DSM 6 sind Zertifikate nur RSA, weil DSM 6 keine ECDSA-Zertifikate installieren kann.
 
 ### Was Sie für IONOS brauchen
 
@@ -120,7 +124,7 @@ Die acme.sh-Protokolle unter *Technische Details anzeigen* bleiben englisch.
 
 ```
 src/bin/advanced-acme            CLI und Erneuerungsdienst
-src/lib/*.sh                     Backend (bash 4.4, wie in DSM 7 enthalten)
+src/lib/*.sh                     Backend (bash 4.3 oder neuer: DSM 6.2 bringt 4.3 mit, DSM 7 4.4)
 src/ui/                          Weboberfläche, CGI-API, DSM-App-Integration, Sprachkataloge
 src/acme-hooks/deploy/           Deploy-Hook advanced_acme_dsm
 package/                         SPK-Steuerdateien und Beschreibungen fürs Paket-Zentrum (INFO erzeugt build.sh)
@@ -135,7 +139,7 @@ tools/                           Hilfsskripte für den Build
 ./build.sh
 ```
 
-Das Ergebnis liegt in `dist/AdvancedACME-<version>-noarch.spk`. Benötigt werden bash, tar und python3. Die Version steht in `VERSION`.
+Die Ergebnisse liegen in `dist/AdvancedACME-<version>-noarch.spk` (DSM 7) und `dist/AdvancedACME-<version>-dsm6-noarch.spk` (DSM 6.2.4), mit demselben Inhalt. Benötigt werden bash, tar und python3. Die Version steht in `VERSION`.
 
 Andere Paketsysteme können nur die Paketinhalte übernehmen: `./build.sh --stage VERZEICHNIS` schreibt die Dateien von `package.tgz` nach `VERZEICHNIS` und verwendet ein dort unter `acme.sh` bereits vorhandenes acme.sh statt `vendor/acme.sh`. Mit `ACME_UPDATES=0` entfallen die optionalen acme.sh-Updates in der Oberfläche; acme.sh wird dann nur mit dem Paket aktualisiert. Advanced ACME ermittelt Paketnamen und Paketbenutzer zur Laufzeit, das Paket darf also anders heißen (zum Beispiel `advanced-acme` mit dem Benutzer `sc-advanced-acme`).
 

@@ -1,7 +1,8 @@
 #!/bin/bash
-# Build the Advanced ACME DSM package (noarch SPK for DSM 7.0+).
+# Build the Advanced ACME DSM packages (noarch SPKs).
 #
-#   ./build.sh               -> dist/AdvancedACME-<version>-noarch.spk
+#   ./build.sh               -> dist/AdvancedACME-<version>-noarch.spk (DSM 7)
+#                               dist/AdvancedACME-<version>-dsm6-noarch.spk (DSM 6.2.4)
 #   ./build.sh --stage DIR   -> only the package contents (package.tgz) in DIR,
 #                               e.g. for a SynoCommunity (spksrc) build. If
 #                               DIR/acme.sh/acme.sh exists, that acme.sh is
@@ -85,10 +86,14 @@ for f in package/descriptions/*.txt; do
   code="$(basename "$f" .txt)"
   DESCRIPTIONS+=$'\n'"description_${code}=\"$(tr -d '\n"' < "$f")\""
 done
+# DSM 7 refuses packages whose os_min_ver is below 7.0, and DSM 6 refuses
+# packages that ask for 7.0: the same contents ship as two SPKs that differ
+# only in this value.
+write_info() {
 cat > "$STAGE/spk/INFO" <<INFO
 package="$PKG"
 version="$VERSION"
-os_min_ver="7.0-40000"
+os_min_ver="$1"
 displayname="Advanced ACME"
 $DESCRIPTIONS
 maintainer="$MAINTAINER"
@@ -105,9 +110,13 @@ silent_upgrade="yes"
 support_center="no"
 checksum="$CHECKSUM"
 INFO
+}
 
-SPK="$OUT/${PKG}-${VERSION}-noarch.spk"
-rm -f "$SPK"
-tar --owner=0 --group=0 --numeric-owner -C "$STAGE/spk" -cf "$SPK" \
-  INFO package.tgz scripts conf WIZARD_UIFILES PACKAGE_ICON.PNG PACKAGE_ICON_256.PNG LICENSE
-echo "built $SPK ($(du -h "$SPK" | cut -f1))"
+for variant in "-:7.0-40000" "-dsm6-:6.2.4-25556"; do
+  write_info "${variant#*:}"
+  SPK="$OUT/${PKG}-${VERSION}${variant%%:*}noarch.spk"
+  rm -f "$SPK"
+  tar --owner=0 --group=0 --numeric-owner -C "$STAGE/spk" -cf "$SPK" \
+    INFO package.tgz scripts conf WIZARD_UIFILES PACKAGE_ICON.PNG PACKAGE_ICON_256.PNG LICENSE
+  echo "built $SPK ($(du -h "$SPK" | cut -f1))"
+done

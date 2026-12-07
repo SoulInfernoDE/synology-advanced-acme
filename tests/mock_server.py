@@ -16,7 +16,9 @@ USERS = {"certbot": {"password": "s3cret pass&=", "otp": None},
          "viewer": {"password": "pw", "otp": None, "admin": False}}
 # Users created through SYNO.Core.User need 2-step verification when the
 # test switches this on (DSM policy "enforce 2-step verification").
-SETTINGS = {"otp_enforced": False, "password_must_change": False, "drop_relogin": False}
+SETTINGS = {"otp_enforced": False, "password_must_change": False, "drop_relogin": False,
+            # DSM 6.2: no EventScheduler.Root, PasswordConfirm and Auth in older versions.
+            "dsm6": False}
 # Field order matters: DSM lists "desc" before "id", and the synology_dsm hook
 # parses the response with a regular expression that relies on it.
 STATE = {"certs": [{"desc": "", "id": "def01", "is_default": True, "renewable": False,
@@ -84,7 +86,7 @@ class H(BaseHTTPRequestHandler):
             return self.send({"Status": 0, "Answer": [{"name": name + ".", "type": 5, "data": target + "."}]})
         if path == "/_set":
             q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(self.path).query))
-            for key in ("otp_enforced", "password_must_change", "drop_relogin"):
+            for key in ("otp_enforced", "password_must_change", "drop_relogin", "dsm6"):
                 if key in q:
                     SETTINGS[key] = q[key] == "1"
             if "adduser" in q:
@@ -112,11 +114,27 @@ class H(BaseHTTPRequestHandler):
                               {"name": "other.test", "id": "z2", "type": "NATIVE"}])
         p = self.params()
         if path == "/webapi/query.cgi":
-            return self.send({"data": {"SYNO.API.Auth": {"maxVersion": 7, "minVersion": 1, "path": "entry.cgi"}},
-                              "success": True})
+            dsm6 = SETTINGS["dsm6"]
+            apis = {"SYNO.API.Auth": {"maxVersion": 6 if dsm6 else 7, "minVersion": 1, "path": "entry.cgi"},
+                    "SYNO.Core.EventScheduler": {"maxVersion": 1, "minVersion": 1, "path": "entry.cgi"},
+                    "SYNO.Core.User.PasswordConfirm": {"maxVersion": 1 if dsm6 else 2, "minVersion": 1, "path": "entry.cgi"}}
+            if not dsm6:
+                apis["SYNO.Core.EventScheduler.Root"] = {"maxVersion": 1, "minVersion": 1, "path": "entry.cgi"}
+            wanted = p.get("query", "SYNO.API.Auth").split(",")
+            return self.send({"data": {k: v for k, v in apis.items() if k in wanted or "all" in wanted}, "success": True})
         if path != "/webapi/entry.cgi":
             return self.send({"error": "not found"}, 404)
         api, method = p.get("api"), p.get("method")
+        if api == "SYNO.Core.NormalUser" and method == "get":
+            # The browser's session, as DSM 6 package CGIs check it: cookie "id"
+            # and the matching token.
+            cookies = dict(c.strip().split("=", 1) for c in (self.headers.get("Cookie") or "").split(";") if "=" in c)
+            name = STATE["sessions"].get(cookies.get("id"))
+            if not name:
+                return self.send({"error": {"code": 119}, "success": False})
+            if self.headers.get("X-SYNO-TOKEN") != "tok":
+                return self.send({"error": {"code": 105}, "success": False})
+            return self.send({"data": {"username": name}, "success": True})
         if api == "SYNO.API.Auth" and method == "login":
             u = USERS.get(p.get("account"))
             STATE["logins"].append({k: p.get(k) for k in ("account", "otp_code", "device_id", "device_name")})
@@ -168,8 +186,12 @@ class H(BaseHTTPRequestHandler):
                 or api == "SYNO.Core.User" and method != "get") and host in ("localhost", "127.0.0.1"):
             return self.send({"error": {"code": 105}, "success": False})
         if api == "SYNO.Core.User.PasswordConfirm" and method == "auth":
-            if p.get("version") != "2" or json.loads(p.get("password", '""')) != USERS[user]["password"]:
+            if p.get("version") != ("1" if SETTINGS["dsm6"] else "2") or json.loads(p.get("password", '""')) != USERS[user]["password"]:
                 return self.send({"error": {"code": 400}, "success": False})
+            if SETTINGS["dsm6"]:
+                # DSM 6 confirms the session itself and returns no token.
+                STATE.setdefault("confirmed", []).append(p.get("_sid"))
+                return self.send({"success": True})
             return self.send({"data": {"SynoConfirmPWToken": "pwtok-" + user}, "success": True})
         if api.startswith("SYNO.Core.TaskScheduler"):
             return self.task_api(user, api, method, p)
@@ -239,8 +261,11 @@ class H(BaseHTTPRequestHandler):
         """Triggered tasks (event "bootup"). Like DSM, "run" does not start a
         task that is still running, and "delete" does not stop it."""
         tasks = STATE["tasks"]
-        if api == "SYNO.Core.EventScheduler.Root" and method in ("create", "set"):
-            if json.loads(p.get("SynoConfirmPWToken", '""')) != "pwtok-" + user or p.get("version") != "1":
+        root_api = "SYNO.Core.EventScheduler" if SETTINGS["dsm6"] else "SYNO.Core.EventScheduler.Root"
+        if api == root_api and method in ("create", "set"):
+            confirmed = (p.get("_sid") in STATE.get("confirmed", []) if SETTINGS["dsm6"]
+                         else json.loads(p.get("SynoConfirmPWToken", '""')) == "pwtok-" + user)
+            if not confirmed or p.get("version") != "1":
                 return self.send({"error": {"code": 4800}, "success": False})
             name = json.loads(p["task_name"])
             task = {"name": name, "owner": list(json.loads(p["owner"]).values())[0], "real_owner": "root",
