@@ -4,7 +4,9 @@
   <img src="assets/icon.svg" width="128" alt="Advanced-ACME-Logo">
 </p>
 
-[English version](README.md)
+<p align="center">
+  <a href="README.md">English version</a>
+</p>
 
 Automatische SSL-Zertifikate für Synology DSM 7 und DSM 6.2.4 von **IONOS SSL**, Let's Encrypt, ZeroSSL oder jedem anderen ACME-Server. Die Einrichtung läuft über einen geführten Assistenten, die Erneuerung geschieht automatisch.
 
