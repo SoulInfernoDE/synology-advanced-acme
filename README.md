@@ -54,7 +54,7 @@ The DSM certificate dialog is part of the operating system, under `/usr/syno`. A
 
 Requirements: DSM 7.0 or newer, or DSM 6.2.4; any CPU architecture (`noarch`).
 
-DSM 6 and DSM 7 each refuse the other's package, so the same contents ship as two files. On DSM 6, certificates are RSA only, because DSM 6 cannot install ECDSA certificates.
+DSM 6 and DSM 7 each refuse the other's package, so the same contents ship as two files. On DSM 6, certificates are RSA only, because DSM 6 cannot install ECDSA certificates, and acme.sh is updated with the package only (checking the signature of newer acme.sh releases needs Python 3, which DSM 6 does not have).
 
 ### What you need for IONOS
 

@@ -40,8 +40,11 @@ aacme_user() {
   printf '%s' "${AACME_USER:-${u:-$AACME_PKG}}"
 }
 
-# acme_updates_allowed: the build lets users install newer acme.sh releases.
-acme_updates_allowed() { [ "$(kv_get "$AACME_BUILD_CONF" acme_updates 1)" != 0 ]; }
+# acme_updates_allowed: the build lets users install newer acme.sh releases,
+# and their signature can be checked: that needs python3, which DSM 6 lacks.
+acme_updates_allowed() {
+  [ "$(kv_get "$AACME_BUILD_CONF" acme_updates 1)" != 0 ] && command -v "${AACME_PYTHON3:-python3}" >/dev/null 2>&1
+}
 
 # acme.sh shipped with the package, and an optional newer copy installed by
 # the acme.sh update function (see acmeupdate.sh). ACME_HOME is chosen at the

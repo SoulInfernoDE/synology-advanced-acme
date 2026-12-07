@@ -466,6 +466,10 @@ check "no automatic acme.sh updates in such a build" '! due'
 cgi action=settings_set key=acme_auto_update value=0 >/dev/null
 echo "acme_updates=1" >"$T/share/build.conf"
 check "acme.sh updates available again" '[ "$(jq -r .acme.updates <<<"$(cgi action=status)")" = true ]'
+# DSM 6 has no python3: the signature of acme.sh releases cannot be checked there.
+st="$(AACME_PYTHON3=/nonexistent cgi action=status)"
+r1="$(AACME_PYTHON3=/nonexistent cgi action=acme_update tag=3.1.99)"
+check "without python3 (DSM 6): no acme.sh updates offered, update refused" '[ "$(jq -r .acme.updates <<<"$st")" = false ] && [ "$(jq -r .error <<<"$r1")" = acme_update_disabled ]' "$st $r1"
 "$T/bin/advanced-acme" acme-revert >/dev/null
 
 echo "== ECDSA certificate"

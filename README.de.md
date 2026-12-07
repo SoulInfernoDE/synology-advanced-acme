@@ -54,7 +54,7 @@ Der Zertifikatsdialog gehört zum Betriebssystem und liegt unter `/usr/syno`. Je
 
 Voraussetzungen: DSM 7.0 oder neuer oder DSM 6.2.4; beliebige CPU-Architektur (`noarch`).
 
-DSM 6 und DSM 7 lehnen jeweils das Paket des anderen ab, deshalb gibt es denselben Inhalt als zwei Dateien. Unter DSM 6 sind Zertifikate nur RSA, weil DSM 6 keine ECDSA-Zertifikate installieren kann.
+DSM 6 und DSM 7 lehnen jeweils das Paket des anderen ab, deshalb gibt es denselben Inhalt als zwei Dateien. Unter DSM 6 sind Zertifikate nur RSA, weil DSM 6 keine ECDSA-Zertifikate installieren kann, und acme.sh wird nur mit dem Paket aktualisiert (die Signaturprüfung neuerer acme.sh-Releases braucht Python 3, das DSM 6 nicht hat).
 
 ### Was Sie für IONOS brauchen
 
