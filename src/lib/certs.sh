@@ -69,13 +69,15 @@ cert_json() {
   fi
   alt_json+="]"
 
-  printf '{"id":%s,"domain":%s,"alt":%s,"server":%s,"plugin":%s,"keylength":%s,"created":%s,"next_renew":%s,"not_after":%s,"not_after_str":%s,"issuer":%s,"deploy_hook":%s,"deployed":%s,"deploy_status":%s,"deploy_error":%s,"deploy_time":%s,"dsm_desc":%s,"has_meta":%s,"provider":%s,"challenge_alias":%s,"dns_sleep":%s}' \
+  printf '{"id":%s,"domain":%s,"alt":%s,"server":%s,"plugin":%s,"keylength":%s,"created":%s,"next_renew":%s,"not_after":%s,"not_after_str":%s,"issuer":%s,"deploy_hook":%s,"deployed":%s,"deploy_status":%s,"deploy_error":%s,"deploy_time":%s,"dsm_desc":%s,"has_meta":%s,"provider":%s,"challenge_alias":%s,"dns_sleep":%s,"peer_source":%s,"peer_name":%s}' \
     "$(json_str "$id")" "$(json_str "$domain")" "$alt_json" "$(json_str "$server")" "$(json_str "$plugin")" \
     "$(json_str "$keylen")" "$(json_num "$created")" "$(json_num "$next")" "$(json_num "$not_after")" \
     "$(json_str "$not_after_str")" "$(json_str "$issuer")" "$(json_str "$hook")" "$(json_num "$deployed")" \
     "$(json_str "$(kv_get "$meta" deploy_status)")" "$(json_str "$(kv_get "$meta" deploy_error)")" \
     "$(json_num "$(kv_get "$meta" deploy_time)")" "$(json_str "$desc")" "$(json_bool "$([ -f "$meta" ] && echo 1)")" \
-    "$(json_str "$(kv_get "$meta" provider)")" "$(json_str "$calias")" "$(json_num "$dnssleep")"
+    "$(json_str "$(kv_get "$meta" provider)")" "$(json_str "$calias")" "$(json_num "$dnssleep")" \
+    "$(json_str "$(kv_get "$meta" peer_source)")" \
+    "$(json_str "$(kv_get "${PEER_SOURCES}/$(kv_get "$meta" peer_source)/source.conf" name 2>/dev/null)")"
 }
 
 # log_due_certs SINCE: certificates obtained since SINCE that are already due
@@ -141,6 +143,7 @@ cmd_remove() {
     printf '{"ok":false,"error":"busy"}'
     return 0
   fi
+  peer_forget_cert "$id"
   out="$(acme --remove -d "$domain" "${ecc[@]}" 2>&1)"
   rm -rf "$dir"
   # RSA and ECDSA certificates of one domain share the meta file (with the DSM

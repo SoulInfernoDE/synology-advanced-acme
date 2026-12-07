@@ -20,3 +20,5 @@
 . "${AACME_TARGET}/lib/acmeupdate.sh"
 # shellcheck source=status.sh
 . "${AACME_TARGET}/lib/status.sh"
+# shellcheck source=peer.sh
+. "${AACME_TARGET}/lib/peer.sh"

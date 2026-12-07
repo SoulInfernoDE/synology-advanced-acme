@@ -711,6 +711,105 @@ check "without flock: stale lock taken over by one job at a time (3 rounds of 6)
 r="$(AACME_NO_FLOCK=1 cgi action=status)"
 check "without flock: status not busy after the last job" '[ "$(jq -r .busy <<<"$r")" = false ]' "$r"
 
+echo "== Certificates from another NAS (draft)"
+# This instance ($V) is the source NAS, a second instance ($VB) takes over.
+# peer.cgi is served the way DSM serves it, without a sign-in.
+VB="$W/var-b"
+PEER_PORT=15580
+python3 -I tests/cgi_server.py "$PEER_PORT" "$T/ui/peer.cgi" >"$W/peer.log" 2>&1 &
+PIDS+=($!)
+peer_url="http://127.0.0.1:${PEER_PORT}/webman/3rdparty/AdvancedACME/peer.cgi"
+export AACME_PEER_ALLOW_HTTP=1
+cgib() { AACME_VAR="$VB" cgi "$@"; }
+wait_job_b() { AACME_VAR="$VB" wait_job "$1"; }
+# An own certificate of the source NAS (ECDSA, two names).
+share_cert() {
+  local d="$V/acme/share.example.test_ecc"
+  mkdir -p "$d"
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 90 -subj /CN=share.example.test \
+    -addext "subjectAltName=DNS:share.example.test,DNS:www.share.example.test" \
+    -keyout "$d/share.example.test.key" -out "$d/share.example.test.cer" 2>/dev/null
+  cp "$d/share.example.test.cer" "$d/ca.cer"
+  cat "$d/share.example.test.cer" "$d/ca.cer" >"$d/fullchain.cer"
+  printf "Le_Domain='share.example.test'\nLe_Alt='www.share.example.test'\nLe_Webroot='dns_pebble'\nLe_Keylength='ec-256'\nLe_NextRenewTime='4000000000'\n" \
+    >"$d/share.example.test.conf"
+}
+share_cert
+cgib action=dsm_check "user=certbot" "pass=s3cret pass&=" >/dev/null
+r="$(cgi action=peer_status)"
+check "peer.cgi refuses everything while nothing was ever shared" '[ "$(curl -s -o /dev/null -w "%{http_code}" "$peer_url?action=fetch")" = 403 ]' "$r"
+r="$(cgi action=peer_grant certs=share.example.test_ecc)"
+code="$(jq -r .code <<<"$r")"
+check "pairing code for an own certificate" '[ "$(jq -r .ok <<<"$r")" = true ] && [[ "$code" =~ ^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$ ]] && [ "$(stat -c %a "$V/peer/grants/"*.conf)" = 600 ]' "$r"
+r="$(cgi action=peer_grant certs=../../etc)"
+check "no pairing code for something that is not an own certificate" '[ "$(jq -r .error <<<"$r")" = peer_cert_invalid ]' "$r"
+r="$(cgib action=peer_pair address="$peer_url" code=ABCD-EFGH-JKLM-NPQR)"
+check "wrong code refused" '[ "$(jq -r .error <<<"$r")" = peer_pair_refused ] && [ ! -d "$VB/peer/sources/"*/ ]' "$r"
+r="$(cgib action=peer_pair address="$peer_url" code="$(tr 'A-Z' 'a-z' <<<"$code")")"
+src="$(jq -r .source <<<"$r")"
+check "paired with the code (case and dashes do not matter), both sides know each other" '[ "$(jq -r .ok <<<"$r")" = true ] && [ -f "$VB/peer/sources/$src/cert.pem" ] && [ "$(jq ".clients | length" <<<"$(cgi action=peer_status)")" = 1 ] && [ -z "$(ls "$V/peer/grants")" ]' "$r"
+r="$(cgib action=peer_pair address="$peer_url" code="$code")"
+check "the code works only once" '[ "$(jq -r .error <<<"$r")" = peer_pair_refused ]' "$r"
+n_imports="$(mock_state | jq ".imports | length")"
+r="$(cgib action=peer_fetch id="$src")"
+j="$(wait_job_b "$(jq -r .job <<<"$r")")"
+st="$(mock_state)"
+d="$VB/acme/share.example.test_ecc"
+check "certificate taken over and installed in the DSM of the receiving NAS" '[ "$(jq -r .rc <<<"$j")" = 0 ] && cmp -s "$d/share.example.test.key" "$V/acme/share.example.test_ecc/share.example.test.key" && [ "$(jq ".imports | length" <<<"$st")" -gt "$n_imports" ] && [ "$(jq -r ".imports[-1].desc" <<<"$st")" = share.example.test ] && [ "$(stat -c %a "$d/share.example.test.key")" = 600 ]' "$(jq -r .log <<<"$j")"
+r="$(cgib action=certs)"
+check "shown as taken over, never renewed by acme.sh on the receiving NAS" '[ "$(jq -r ".certs[] | select(.id == \"share.example.test_ecc\") | \"\(.peer_source) \(.plugin) \(.next_renew) \(.alt[0])\"" <<<"$r")" = "$src aacme_peer 4102444800 www.share.example.test" ]' "$r"
+r="$(cgib action=renew id=share.example.test_ecc)"
+check "renewing a taken-over certificate is refused (it is renewed at the source)" '[ "$(jq -r .error <<<"$r")" = peer_renew ]' "$r"
+n_imports="$(mock_state | jq ".imports | length")"
+r="$(cgib action=peer_fetch id="$src")"
+j="$(wait_job_b "$(jq -r .job <<<"$r")")"
+check "fetched again: unchanged, not installed again" '[ "$(jq -r .rc <<<"$j")" = 0 ] && grep -q "unchanged" <<<"$(jq -r .log <<<"$j")" && [ "$(mock_state | jq ".imports | length")" = "$n_imports" ]' "$(jq -r .log <<<"$j")"
+# A source that sends more than agreed when pairing (for example because it
+# was taken over) gets the extra certificate refused.
+other="$(jq -r '[.certs[] | select(.peer_source == "" and .id != "share.example.test_ecc")][0].id' <<<"$(cgi action=certs)")"
+cconf="$(ls "$V/peer/clients/"*/client.conf)"
+cp "$cconf" "$W/client.conf.bak"
+sed -i "s/^certs=.*/&,$other/" "$cconf"
+r="$(cgib action=peer_fetch id="$src")"
+j="$(wait_job_b "$(jq -r .job <<<"$r")")"
+check "certificate not agreed when pairing refused ($other)" '[ -n "$other" ] && [ "$other" != null ] && grep -q "rejected (not agreed when pairing)" <<<"$(jq -r .log <<<"$j")" && [ ! -e "$VB/acme/$other" ]' "$(jq -r .log <<<"$j")"
+cp "$W/client.conf.bak" "$cconf"
+# DSM 6 cannot install ECDSA certificates: a receiving NAS with DSM 6 skips them.
+sleep 1
+share_cert
+r="$(AACME_DSM_MAJOR=6 cgib action=peer_fetch id="$src")"
+j="$(AACME_DSM_MAJOR=6 wait_job_b "$(jq -r .job <<<"$r")")"
+check "receiving NAS with DSM 6: ECDSA certificate skipped with a reason, the old one kept" 'grep -q "skipped (DSM 6 can install RSA certificates only" <<<"$(jq -r .log <<<"$j")" && ! cmp -s "$d/share.example.test.cer" "$V/acme/share.example.test_ecc/share.example.test.cer"' "$(jq -r .log <<<"$j")"
+# Renewed at the source: the next renewal check of the receiving NAS takes it over.
+sleep 1
+share_cert
+jid="$(AACME_VAR="$VB" bash -c '. "$AACME_TARGET/lib/all.sh"; job_prepare cron ""')"
+AACME_VAR="$VB" bash -c '. "$AACME_TARGET/lib/all.sh"; job_run cron "$1"' _ "$jid" >/dev/null 2>&1
+log="$(cat "$VB/jobs/$jid.log")"
+check "renewal check of the receiving NAS takes over the renewed certificate, acme.sh leaves it alone" 'grep -q "new certificate taken over" <<<"$log" && cmp -s "$d/share.example.test.cer" "$V/acme/share.example.test_ecc/share.example.test.cer" && ! grep -q "share.example.test.*Renew" <<<"$log"' "$log"
+# Requests that are not signed by the paired key get nothing.
+cid="$(basename "$(ls -d "$V/peer/clients/"*/)")"
+fake="$(printf 'x%.0s' $(seq 1 200) | base64 | tr -d '\n')"
+code_http="$(curl -s -o "$W/peer-fake.out" -w "%{http_code}" -G --data "action=fetch&peer=$cid&time=$(date +%s)&sig=$fake" "$peer_url")"
+check "fetch with a wrong signature refused, nothing sent" '[ "$code_http" = 403 ] && ! grep -q cms "$W/peer-fake.out"' "$(cat "$W/peer-fake.out")"
+sigold="$(printf 'fetch1|%s|%s' "$cid" 1000000000 | openssl dgst -sha256 -sign "$VB/peer/id.key" | base64 | tr -d '\n')"
+code_http="$(curl -s -o "$W/peer-fake.out" -w "%{http_code}" -G --data-urlencode "action=fetch" --data-urlencode "peer=$cid" --data-urlencode "time=1000000000" --data-urlencode "sig=$sigold" "$peer_url")"
+check "correctly signed but outdated request refused" '[ "$code_http" = 403 ]' "$(cat "$W/peer-fake.out")"
+# A certificate removed on the receiving NAS is not taken over again.
+cgib action=remove id=share.example.test_ecc >/dev/null
+r="$(cgib action=peer_fetch id="$src")"
+j="$(wait_job_b "$(jq -r .job <<<"$r")")"
+check "removed on the receiving NAS: not taken over again" 'grep -q "skipped (removed on this NAS)" <<<"$(jq -r .log <<<"$j")" && [ ! -e "$d" ]' "$(jq -r .log <<<"$j")"
+# The source NAS removes the receiving NAS: it gets nothing any more.
+r="$(cgi action=peer_client_remove id="$cid")"
+r2="$(cgib action=peer_fetch id="$src")"
+j="$(wait_job_b "$(jq -r .job <<<"$r2")")"
+check "after removal on the source NAS the receiving NAS gets nothing" '[ "$(jq -r .ok <<<"$r")" = true ] && [ "$(jq -r .rc <<<"$j")" = 1 ] && [ "$(jq -r ".sources[0].last_result" <<<"$(cgib action=peer_status)")" = unreachable ]' "$(jq -r .log <<<"$j")"
+r="$(cgib action=activity)"
+check "history on both sides" '[ "$(jq -r "[.events[].e] | map(select(startswith(\"peer_\"))) | join(\",\")" <<<"$r")" = "peer_source_paired,peer_cert_received,peer_cert_received" ] && [ "$(jq -r "[.events[].e] | map(select(startswith(\"peer_\"))) | join(\",\")" <<<"$(cgi action=activity)")" = "peer_code_created,peer_client_paired,peer_client_removed" ]' "$r"
+cgi action=remove id=share.example.test_ecc >/dev/null
+unset AACME_PEER_ALLOW_HTTP
+
 echo "== Interrupted job"
 jid="$(bash -c '. "$AACME_TARGET/lib/all.sh"; job_prepare issue reap.example.test')"
 echo running >"$V/jobs/$jid.state"

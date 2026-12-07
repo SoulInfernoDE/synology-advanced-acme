@@ -427,3 +427,9 @@ textarea { resize: vertical; }
 @media (max-width: 560px) {
   .activity li { grid-template-columns: 1fr; gap: 0; }
 }
+
+/* Other NAS (draft) */
+.panel h3 { margin: 18px 0 8px; }
+ul.plain { list-style: none; padding: 0; margin: 0 0 12px; }
+ul.plain > li { padding: 8px 0; border-bottom: 1px solid var(--border, #e3e6ea); }
+ul.plain > li .actions { margin-top: 6px; }
